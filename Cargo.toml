@@ -1,0 +1,50 @@
+[package]
+name = "qrk"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tao = "0.38"
+wry = { version = "0.58", features = ["devtools"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+rusqlite = { version = "0.32", features = ["bundled"] }
+ureq = "2"
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+base64 = "0.22"
+sha2 = "0.11"
+aes-gcm = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_System_WinRT", "Foundation", "Security_Credentials_UI"] }
+windows-future = "0.3"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_Security_Cryptography",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+window-vibrancy = "0.6"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

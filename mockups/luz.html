@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Qrk · pestaña activa con glow</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { min-height: 100vh; background: #101018; color: #eee; font: 13px "Segoe UI Variable", "Segoe UI", sans-serif; padding: 26px; --c: 122, 92, 255; }
+  h1 { font-weight: 300; font-size: 22px; }
+  section { margin-top: 24px; max-width: 860px; }
+  h2 { font-size: 14px; margin-bottom: 8px; }
+  .bar { display: flex; gap: 6px; align-items: center; padding: 7px 10px; border-radius: 12px; border: 1px solid #ffffff12; background: rgba(var(--c), .16); overflow: hidden; }
+  /* inactive: flat, no border, no shadow */
+  .tab { position: relative; width: 180px; height: 28px; padding: 0 10px; display: flex; align-items: center; border-radius: 8px; color: #ffffffa6; }
+  .tab.on { color: #fff; background: rgba(var(--c), .26); isolation: isolate; }
+  .tab.on::before { content: ""; position: absolute; inset: 6px -6px -3px; z-index: -1; border-radius: 50%; background: rgb(var(--c)); filter: blur(10px); opacity: var(--glow); }
+  .sq { width: 10px; height: 10px; border-radius: 3px; background: currentColor; opacity: .6; margin-right: 9px; }
+</style></head><body>
+<h1>Foco trasero, solo en la activa</h1>
+<div id="demos"></div>
+<script>
+  const demos = [['1 · Apenas', .22], ['2 · Suave', .36], ['3 · Visible', .5]];
+  const tab = (t, on) => `<div class="tab${on ? ' on' : ''}"><i class="sq"></i>${t}</div>`;
+  document.getElementById('demos').innerHTML = demos.map(([n, g]) =>
+    `<section><h2>${n}</h2><div class="bar" style="--glow:${g}">${tab('GitHub · qrk')}${tab('YouTube', true)}${tab('Reddit')}</div></section>`).join('');
+</script>
+</body></html>

@@ -1,0 +1,108 @@
+<!doctype html>
+<meta charset="utf-8">
+<script type="text/plain" id="wsrc">
+// Bergamot (Firefox Translations) engine host. Single-threaded: translate() blocks the worker, which is fine.
+var Module = {};
+const models = new Map();
+let svc = null;
+const GEMM = {
+  int8_prepare_a: 'int8PrepareAFallback', int8_prepare_b: 'int8PrepareBFallback',
+  int8_prepare_b_from_transposed: 'int8PrepareBFromTransposedFallback',
+  int8_prepare_b_from_quantized_transposed: 'int8PrepareBFromQuantizedTransposedFallback',
+  int8_prepare_bias: 'int8PrepareBiasFallback', int8_multiply_and_add_bias: 'int8MultiplyAndAddBiasFallback',
+  int8_select_columns_of_b: 'int8SelectColumnsOfBFallback',
+};
+const CFG = 'beam-size: 1\nnormalize: 1.0\nword-penalty: 0\ncpu-threads: 0\ngemm-precision: int8shiftAlphaAll\nskip-cost: true\n'
+  + 'alignment: soft\nquiet: true\nquiet-translation: true\nmax-length-break: 128\nmini-batch-words: 1024\nworkspace: 128\nmax-length-factor: 2.0\n';
+const mem = (buf, align) => {
+  const b = new Int8Array(buf), m = new Module.AlignedMemory(b.byteLength, align);
+  m.getByteArrayView().set(b);
+  return m;
+};
+const ops = {
+  init: ({ glue, wasm }) => new Promise((resolve, reject) => {
+    const gemm = {};
+    for (const [k, f] of Object.entries(GEMM)) gemm[k] = (...a) => Module.asm[f](...a);
+    Object.assign(Module, {
+      instantiateWasm: (info, accept) => {
+        WebAssembly.instantiate(wasm, { ...info, wasm_gemm: gemm }).then(({ instance }) => accept(instance)).catch(reject);
+        return {};
+      },
+      onRuntimeInitialized: () => { svc = new Module.BlockingService({ cacheSize: 0 }); resolve(true); },
+    });
+    importScripts(URL.createObjectURL(new Blob([glue], { type: 'text/javascript' })));
+  }),
+  load: ({ key, model, lex, vocabs }) => {
+    const vl = new Module.AlignedMemoryList();
+    vocabs.forEach((v) => vl.push_back(mem(v, 64)));
+    models.set(key, new Module.TranslationModel(CFG, mem(model, 256), mem(lex, 64), vl, null));
+    return true;
+  },
+  translate: ({ keys, texts }) => {
+    const input = new Module.VectorString(), opts = new Module.VectorResponseOptions();
+    texts.forEach((t) => { input.push_back(t); opts.push_back({ alignment: false, html: true, qualityScores: false }); });
+    const ms = keys.map((k) => models.get(k));
+    const rs = ms.length > 1 ? svc.translateViaPivoting(ms[0], ms[1], input, opts) : svc.translate(ms[0], input, opts);
+    input.delete(); opts.delete();
+    const out = texts.map((_, i) => rs.get(i).getTranslatedText());
+    rs.delete();
+    return out;
+  },
+};
+onmessage = async (e) => {
+  const { id, op } = e.data;
+  try { postMessage({ id, result: await ops[op](e.data) }); }
+  catch (err) { postMessage({ id, error: String((err && err.message) || err) }); }
+};
+</script>
+<script>
+(() => {
+  const BASE = window.__TR_BASE || '/f/';
+  const post = window.__trPost || ((o) => window.ipc.postMessage(JSON.stringify(o)));
+  let worker = null, nextId = 0, initP = null;
+  const pending = new Map(), loading = new Map();
+  const call = (msg, transfer) => new Promise((ok, err) => {
+    const id = ++nextId;
+    pending.set(id, { ok, err });
+    worker.postMessage({ ...msg, id }, transfer || []);
+  });
+  const getBuf = async (name) => {
+    const r = await fetch(BASE + encodeURIComponent(name));
+    if (!r.ok) throw new Error('No se pudo leer ' + name);
+    return r.arrayBuffer();
+  };
+  const init = () => initP || (initP = (async () => {
+    const [glue, wasm] = await Promise.all([getBuf('bergamot-translator-worker.js'), getBuf('bergamot-translator-worker.wasm')]);
+    worker = new Worker(URL.createObjectURL(new Blob([document.getElementById('wsrc').textContent], { type: 'text/javascript' })));
+    worker.onmessage = (e) => {
+      const p = pending.get(e.data.id);
+      if (!p) return;
+      pending.delete(e.data.id);
+      if (e.data.error !== undefined) p.err(new Error(e.data.error)); else p.ok(e.data.result);
+    };
+    worker.onerror = (e) => { pending.forEach((p) => p.err(new Error(e.message || 'worker'))); pending.clear(); };
+    await call({ op: 'init', glue, wasm }, [glue, wasm]);
+  })());
+  const ensure = (m) => {
+    if (!loading.has(m.key)) {
+      loading.set(m.key, (async () => {
+        const [model, lex, ...vocabs] = await Promise.all([m.model, m.lex, ...m.vocabs].map(getBuf));
+        await call({ op: 'load', key: m.key, model, lex, vocabs }, [model, lex, ...vocabs]);
+      })().catch((e) => { loading.delete(m.key); throw e; }));
+    }
+    return loading.get(m.key);
+  };
+  // job: { tab, seq, texts, models: [{ key, model, lex, vocabs:[names] }] } (1 model, or 2 when pivoting through English)
+  window.__qrkTrJob = async (job) => {
+    try {
+      await init();
+      for (const m of job.models) await ensure(m);
+      const out = await call({ op: 'translate', keys: job.models.map((m) => m.key), texts: job.texts });
+      post({ cmd: 'tr_result', tab: job.tab, seq: job.seq, out });
+    } catch (e) {
+      post({ cmd: 'tr_error', tab: job.tab, msg: String((e && e.message) || e) });
+    }
+  };
+  post({ cmd: 'tr_ready' });
+})();
+</script>
