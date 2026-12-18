@@ -4,7 +4,15 @@
 
 Un navegador para Windows hecho con Rust y WebView2. Lo empecé porque quería pestañas verticales, espacios separados y un gestor de contraseñas sin depender de ninguna cuenta.
 
-Está en desarrollo: funciona y lo uso a diario, pero hay cosas a medias (mira `plan.md`).
+Está en desarrollo: funciona y lo uso a diario, pero hay cosas a medias.
+
+## Poca memoria
+
+Los navegadores basados en Chromium suelen gastar mucha RAM, y Qrk intenta no hacerlo:
+
+- Con un perfil vacío y una página abierta, Qrk usa unos **280 MB en total**, sumando todos sus procesos (el propio Qrk y los de WebView2). Es memoria privada medida con el Administrador de tareas de Windows, en una sola prueba, así que tómala como una referencia.
+- **Las pestañas que no usas se duermen** a los 15 minutos (se puede cambiar) y se liberan hasta que vuelves a ellas.
+- La vista previa de cada pestaña muestra cuánta memoria usa.
 
 ## Qué tiene
 
@@ -42,4 +50,4 @@ Si vas a repartir el binario, compila con `RUSTFLAGS="--remap-path-prefix=C:\Use
 
 ## Pendiente
 
-Contenedores con perfiles separados, anti-huella digital, ahorro de batería, 2FA, copias de seguridad y autoactualización. Detalle en [`plan.md`](plan.md) e [`IDEAS.md`](IDEAS.md).
+Contenedores con perfiles separados, anti-huella digital, ahorro de batería, 2FA, copias de seguridad y autoactualización.
