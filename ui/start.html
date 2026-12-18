@@ -78,8 +78,10 @@
     gap: 24px;
     transform: translateY(-4vh);
   }
+  .brand { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .mark { width: 84px; height: 84px; }
   .logo {
-    font-size: 38px;
+    font-size: 30px;
     font-weight: 300;
     letter-spacing: 0.24em;
     text-indent: 0.24em;
@@ -148,13 +150,6 @@
   .edit[hidden] { display: none; }
   .edit input { flex: 1; min-width: 0; background: var(--box-bg); border: 1px solid var(--border); border-radius: 7px; color: var(--text); font: 12px inherit; padding: 7px 10px; outline: none; }
   .edit input:focus { border-color: var(--border-focus); }
-  .tip {
-    margin-top: 10px;
-    font-size: 11.5px;
-    color: var(--tip);
-    text-align: center;
-    line-height: 1.8;
-  }
   .kbd {
     padding: 1.5px 5px;
     border-radius: 4px;
@@ -167,7 +162,7 @@
 </head>
 <body data-theme="dark" data-shade="black">
   <div class="wrap">
-    <div class="logo">Qrk</div>
+    <div class="brand"><svg class="mark" aria-hidden="true" viewBox="-5 10 390 390"><defs><linearGradient id="qd" x2="1" y2="1"><stop stop-color="#5a24ff"/><stop offset="1" stop-color="#3500c9"/></linearGradient><linearGradient id="ql" x2=".4" y2="1"><stop stop-color="#a98bff"/><stop offset="1" stop-color="#7a4dff"/></linearGradient><filter id="qs" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dy="7" stdDeviation="9" flood-color="#1b0066" flood-opacity=".32"/></filter><mask id="qm"><rect width="380" height="400" fill="#fff"/><rect x="120" y="105" width="140" height="140" rx="38" fill="#000"/></mask></defs><g filter="url(#qs)"><rect x="35" y="20" width="310" height="310" rx="86" fill="url(#qd)" mask="url(#qm)"/></g><g filter="url(#qs)"><rect x="153" y="215" width="74" height="160" rx="37" fill="url(#ql)"/></g></svg><div class="logo">qrk</div></div>
     <form class="search-box" id="f">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <input id="q" type="text" placeholder="Buscar o escribir URL..." autofocus autocomplete="off" />
@@ -178,11 +173,6 @@
       <input id="eu" type="text" placeholder="Dirección web" autocomplete="off" spellcheck="false" />
       <button class="chip" type="submit">Guardar</button>
     </form>
-    <div class="tip">
-      Acerca el puntero al borde para la barra · Arrastra arriba para mover ·
-      <span class="kbd">Ctrl+L</span> URL ·
-      <span class="kbd">Ctrl+,</span> Opciones
-    </div>
   </div>
   <script>
     window.__qrkSetTheme = (theme, shade, translucent) => {
