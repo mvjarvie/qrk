@@ -484,6 +484,11 @@
   body.mode-topbar #dl-dock { display: none !important; }
   /* Downloads button: while something downloads, a band of the space colour sweeps the icon top to bottom;
      when all are done it stays in that colour until opened. It shows even if hidden from the bar. */
+  .update-tab { background: color-mix(in srgb, var(--ws, #8b8bf5) 24%, transparent); color: var(--text); font-weight: 600; white-space: nowrap; border: 0; font-family: inherit; font-size: inherit; }
+  .update-tab:hover { background: color-mix(in srgb, var(--ws, #8b8bf5) 38%, transparent); }
+  .update-tab[hidden] { display: none; }
+  body.mode-topbar .tab.update-tab { width: auto; padding: 0 12px; order: 3; }
+  .update-tab.busy { opacity: .6; pointer-events: none; }
   #btn-dl-quick { position: relative; }
   #btn-dl-quick.icon-hidden.dl-live, #btn-dl-quick.icon-hidden.dl-done { display: inline-flex !important; }
   #btn-dl-quick.dl-done { color: var(--dl-c); }
@@ -811,6 +816,7 @@
 
     <div id="ext-bar"></div>
     <div class="tabs-wrap" id="tabs-list"></div>
+    <button class="tab update-tab" id="update-tab" hidden></button>
 
     <div id="mini-player" title="Ir a la pestaña">
       <span id="mp-fav"></span><span id="mp-title"></span>
@@ -915,6 +921,14 @@
       <div class="settings-body">
         <div class="set-pane active" data-pane="general">
           <h3 class="pane-title">General</h3>
+          <div class="set-row">
+            <div class="set-label">
+              <strong>Actualizar automáticamente</strong>
+              <small id="update-desc">Descarga las novedades en segundo plano y te avisa para reiniciar</small>
+            </div>
+            <button class="action-btn" id="btn-check-update">Buscar ahora</button>
+            <button class="switch" id="sw-auto-update"></button>
+          </div>
           <div class="set-row">
             <div class="set-label">
               <strong>Navegador predeterminado</strong>
@@ -1465,6 +1479,10 @@
   const swWsTint = document.getElementById('sw-ws-tint');
   const swDlWave = document.getElementById('sw-dl-wave');
   const swDlSound = document.getElementById('sw-dl-sound');
+  const updateTab = document.getElementById('update-tab');
+  const swAutoUpdate = document.getElementById('sw-auto-update');
+  const btnCheckUpdate = document.getElementById('btn-check-update');
+  const updateDesc = document.getElementById('update-desc');
   const swWebTrans = document.getElementById('sw-web-trans');
   const swForceTrans = document.getElementById('sw-force-trans');
   const swRestore = document.getElementById('sw-restore');
@@ -2661,6 +2679,7 @@ function applyTint() {
     swWsTint.classList.toggle('on', state.wsTint);
     swDlWave.classList.toggle('on', state.dlWave);
     swDlSound.classList.toggle('on', state.dlSound);
+    renderUpdate();
     swWebTrans.classList.toggle('on', state.webTransparency);
     swForceTrans.classList.toggle('on', state.forceWebTransparency);
     swRestore.classList.toggle('on', state.restoreSession);
@@ -3992,6 +4011,21 @@ function applyTint() {
   swWsTint.addEventListener('click', () => send({ cmd: 'set_ws_tint', enabled: !state.wsTint }));
   swDlWave.addEventListener('click', () => send({ cmd: 'set_dl_wave', enabled: !state.dlWave }));
   swDlSound.addEventListener('click', () => send({ cmd: 'set_dl_sound', enabled: !state.dlSound }));
+  swAutoUpdate.addEventListener('click', () => send({ cmd: 'set_auto_update', enabled: !state.update.auto }));
+  btnCheckUpdate.addEventListener('click', () => send({ cmd: 'check_update' }));
+  updateTab.addEventListener('click', () => send({ cmd: state.update.status === 'ready' ? 'apply_update' : 'download_update' }));
+  function renderUpdate() {
+    const u = state.update;
+    if (!u) return;
+    swAutoUpdate.classList.toggle('on', u.auto);
+    const label = { ready: 'Actualizado a ' + u.version + ' · Reiniciar', available: 'Actualización ' + u.version + ' · Descargar', downloading: 'Descargando ' + u.version + '…' }[u.status];
+    updateTab.hidden = !label;
+    if (label) { updateTab.textContent = label; updateTab.classList.toggle('busy', u.status === 'downloading'); }
+    updateTab.title = u.status === 'ready' ? 'Qrk se reiniciará para terminar la actualización' : '';
+    btnCheckUpdate.disabled = u.status === 'checking' || u.status === 'downloading';
+    updateDesc.textContent = u.status === 'ready' ? 'Versión ' + u.version + ' lista: pulsa la pestaña para reiniciar'
+      : u.status === 'checking' ? 'Buscando…' : 'Versión ' + u.current + (u.auto ? ' · descarga las novedades en segundo plano' : ' · solo avisa; tú decides cuándo descargar');
+  }
   swWebTrans.addEventListener('click', () => send({ cmd: 'set_web_transparency', enabled: !state.webTransparency }));
   swForceTrans.addEventListener('click', () => send({ cmd: 'set_force_web_transparency', enabled: !state.forceWebTransparency }));
   swRestore.addEventListener('click', () => send({ cmd: 'set_restore_session', enabled: !state.restoreSession }));
@@ -4181,6 +4215,7 @@ function applyTint() {
     state.wsTint = nextState.ws_tint !== false;
     state.dlWave = nextState.dl_wave !== false;
     state.dlSound = nextState.dl_sound === true;
+    state.update = nextState.update || { status: '', version: '', current: '', auto: true };
     applyTint();
     state.translateOk = !!nextState.translate_ok;
     state.translateLang = nextState.translate_lang || 'auto';

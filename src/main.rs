@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adblock;
+mod updater;
 mod safety;
 mod downloader;
 mod extensions;
@@ -2168,6 +2169,10 @@ enum IpcCmd {
     SetTopDrag { enabled: bool },
     SetWsTint { enabled: bool },
     SetDlWave { enabled: bool },
+    SetAutoUpdate { enabled: bool },
+    CheckUpdate,
+    DownloadUpdate,
+    ApplyUpdate,
     SetDlSound { enabled: bool },
     SetSearchEngine { engine: String },
     SetHomepage { url: String },
@@ -2331,6 +2336,7 @@ enum UserEvent {
     AnimTick,
     AutoSleepCheck,
     ReplenishWarm { seq: u64 },
+    UpdateChanged,
     /// The throwaway views of "clear browsing data" have had time to finish
     DropCleaners,
     AudioChanged { tab_id: u64, playing: bool },
@@ -2381,6 +2387,7 @@ struct UiStateDto {
     ws_tint: bool,
     dl_wave: bool,
     dl_sound: bool,
+    update: updater::Snapshot,
     search_engine: &'static str,
     homepage: String,
     restore_session: bool,
@@ -5531,6 +5538,7 @@ fn push_ui_state(ui_webview: &WebView, app: &AppState) {
         ws_tint: app.ws_tint,
         dl_wave: app.dl_wave,
         dl_sound: app.dl_sound,
+        update: updater::snapshot(),
         search_engine: app.search_engine.as_str(),
         homepage: app.homepage.clone(),
         restore_session: app.restore_session,
@@ -6181,6 +6189,13 @@ fn main() {
     }
 
     spawn_hang_watch(proxy.clone());
+    {
+        let p = proxy.clone();
+        updater::start(move || { let _ = p.send_event(UserEvent::UpdateChanged); });
+        if let Some(url) = updater::take_changelog() {
+            let _ = proxy.send_event(UserEvent::Ipc(IpcCmd::NewTab { input: url }));
+        }
+    }
     event_loop.run(move |event, elwt, control_flow| {
         if let Some(t0) = LOOP_START.get() {
             LOOP_ACK.store(t0.elapsed().as_millis() as u64, Ordering::Relaxed);
@@ -6385,6 +6400,7 @@ fn main() {
                     let _ = (val, finished);
                 }
                 UserEvent::DropCleaners => cleaners.clear(),
+                UserEvent::UpdateChanged => push_ui_state(&ui_webview, &app),
                 UserEvent::ReplenishWarm { seq } => {
                     if seq == ctxs.warm_seq.load(Ordering::Relaxed) && app.overlay == OverlayState::BarInput {
                         // Building a webview blocks the loop for seconds under load (hang.log: 12 s) and freezes the open bar
@@ -7797,6 +7813,29 @@ fn main() {
                         app.dl_wave = enabled;
                         save_settings(&app);
                         push_ui_state(&ui_webview, &app);
+                    }
+                    IpcCmd::SetAutoUpdate { enabled } => {
+                        updater::set_auto(enabled);
+                        push_ui_state(&ui_webview, &app);
+                    }
+                    IpcCmd::CheckUpdate => {
+                        let p = proxy.clone();
+                        updater::check_now(move || { let _ = p.send_event(UserEvent::UpdateChanged); });
+                    }
+                    IpcCmd::DownloadUpdate => {
+                        let p = proxy.clone();
+                        updater::download_now(move || { let _ = p.send_event(UserEvent::UpdateChanged); });
+                    }
+                    IpcCmd::ApplyUpdate => {
+                        if updater::apply().is_ok() {
+                            close_ext_popup(&mut ext_popup);
+                            ctxs.warm = None;
+                            if !app.compact { app.window = capture_window(&main_window, app.window); }
+                            hide_for_exit(&main_window, &ui_window);
+                            save_settings(&app);
+                            save_downloads(&app.downloads);
+                            *control_flow = ControlFlow::Exit;
+                        }
                     }
                     IpcCmd::SetDlSound { enabled } => {
                         app.dl_sound = enabled;
