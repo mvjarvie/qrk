@@ -9570,6 +9570,11 @@ fn main() {
                         }
                     }
                     IpcCmd::Minimize => {
+                        // Windows re-shows owned windows it hid on minimize, before the restore animation and without our state knowing; hide the bar ourselves first
+                        if app.overlay == OverlayState::BarOpen { app.overlay = OverlayState::Hidden; }
+                        app.anim.snap(0.0);
+                        #[cfg(target_os = "windows")]
+                        show_overlay_win32(&ui_window, 0, 0, 1, 1, false, false);
                         main_window.set_minimized(true);
                         sync_overlay(&main_window, &ui_window, &mut app, &proxy, false);
                     }
