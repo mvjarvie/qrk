@@ -16,6 +16,7 @@ mod passwords;
 mod ipc;
 use ipc::ContentIpcCmd;
 mod torrent;
+#[allow(dead_code)] // disabled, see page_css
 mod web_styles;
 
 use serde::{Deserialize, Serialize};
@@ -1060,9 +1061,13 @@ const CONTENT_INIT_SCRIPT: &str = r#"
         background-color: transparent !important;
       }
       ytd-app:has(ytd-watch-flexy:not([hidden])) #masthead-container::before {
-        content: "" !important; position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important;
+        content: "" !important; position: fixed !important; top: 100% !important; left: 0 !important; right: 0 !important;
         height: 40px !important; pointer-events: auto !important; z-index: 2021 !important;
       }
+      /* shown: the strip must not sit over the buttons (hover stays through the container's own children) */
+      ytd-app:has(ytd-watch-flexy:not([hidden])):has(ytd-watch-flexy #movie_player:not(.ytp-autohide)) #masthead-container::before,
+      ytd-app:has(ytd-watch-flexy:not([hidden])) #masthead-container:hover::before,
+      ytd-app:has(ytd-watch-flexy:not([hidden])) #masthead-container:focus-within::before { pointer-events: none !important; }
       ytd-app:has(ytd-watch-flexy:not([hidden])):has(ytd-watch-flexy #movie_player:not(.ytp-autohide)) #masthead-container,
       ytd-app:has(ytd-watch-flexy:not([hidden])) #masthead-container:hover,
       ytd-app:has(ytd-watch-flexy:not([hidden])) #masthead-container:focus-within {
@@ -1605,6 +1610,8 @@ struct SavedSettings {
     force_web_transparency: bool,
     top_drag: bool,
     ws_tint: bool,
+    dl_wave: bool,
+    dl_sound: bool,
     /// (title, url) shown on the start page
     quick_links: Vec<(String, String)>,
     search_engine: String,
@@ -1722,6 +1729,8 @@ impl Default for SavedSettings {
             force_web_transparency: true,
             top_drag: true,
             ws_tint: true,
+            dl_wave: true,
+            dl_sound: false,
             quick_links: default_quick_links(),
             search_engine: "ddg".into(),
             homepage: "qrk://start".into(),
@@ -1987,6 +1996,8 @@ fn save_settings(app: &AppState) {
         force_web_transparency: app.force_web_transparency,
         top_drag: app.top_drag,
         ws_tint: app.ws_tint,
+        dl_wave: app.dl_wave,
+        dl_sound: app.dl_sound,
         quick_links: app.quick_links.clone(),
         search_engine: app.search_engine.as_str().into(),
         homepage: app.homepage.clone(),
@@ -2108,14 +2119,17 @@ enum IpcCmd {
     SetSidebarWidth { w: f64 },
     SettingsHeight { h: f64 },
     UiRendered,
+    PeekBar,
     OpenSettingsPane { pane: String },
     SaveSidebarWidth,
     SetWorkspaceColor { id: u64, color: String },
     TranslatePage,
     EdgeHit { edge: String },
+    EdgeOvershoot { edge: String },
     CloseBar,
     FocusPage,
     OpenInlineNewTab,
+    RefocusBar,
     CloseInlineNewTab,
     OpenPalette,
     ClosePalette,
@@ -2153,6 +2167,8 @@ enum IpcCmd {
     RequestWebStyle { host: String },
     SetTopDrag { enabled: bool },
     SetWsTint { enabled: bool },
+    SetDlWave { enabled: bool },
+    SetDlSound { enabled: bool },
     SetSearchEngine { engine: String },
     SetHomepage { url: String },
     SetRestoreSession { enabled: bool },
@@ -2310,6 +2326,7 @@ enum UserEvent {
     ExtensionStatus(String),
     ExtensionsUpdated,
     CloseExtPopup,
+    #[allow(dead_code)]
     WebStylesLoaded,
     AnimTick,
     AutoSleepCheck,
@@ -2362,6 +2379,8 @@ struct UiStateDto {
     force_web_transparency: bool,
     top_drag: bool,
     ws_tint: bool,
+    dl_wave: bool,
+    dl_sound: bool,
     search_engine: &'static str,
     homepage: String,
     restore_session: bool,
@@ -3178,6 +3197,8 @@ struct AppState {
     force_web_transparency: bool,
     top_drag: bool,
     ws_tint: bool,
+    dl_wave: bool,
+    dl_sound: bool,
     quick_links: Vec<(String, String)>,
     search_engine: SearchEngine,
     homepage: String,
@@ -4431,6 +4452,7 @@ fn create_tab_webview_vis(
     wv
 }
 
+#[allow(dead_code)]
 const GLASS_DARK_TEXT_CSS: &str = "\n:root { color-scheme: dark !important; }\nbody, p, span, li, h1, h2, h3, h4, h5, h6, td, th, label, dt, dd, blockquote, strong, em, b, i, small, summary, figcaption, legend, div, section, article, header, footer, nav, aside, main { color: rgba(255,255,255,0.95) !important; }\na { color: #bcd4ff !important; }\ninput, textarea, select { color: #fff !important; }\n::placeholder { color: rgba(255,255,255,0.55) !important; }\n";
 const FORCE_DARK_CSS: &str = "html { filter: invert(0.9) hue-rotate(180deg) !important; background: #fff !important; } img, video, picture, canvas, iframe, embed, object, [style*=\"background-image\"] { filter: invert(1) hue-rotate(180deg) !important; }";
 
@@ -4480,16 +4502,9 @@ fn page_css(app: &AppState, host: &str) -> String {
     {
         return FORCE_DARK_CSS.to_string();
     }
-    if app.web_transparency && app.material != MaterialMode::Matte {
-        let mut css = web_styles::style_for_host(host, app.force_web_transparency).unwrap_or_default();
-        // The page background is now glass: dark text on dark glass is unreadable
-        if app.is_dark() && !css.is_empty() {
-            css.push_str(GLASS_DARK_TEXT_CSS);
-        }
-        css
-    } else {
-        String::new()
-    }
+    // Zen Internet styles (per-site and universal "force transparency") are switched off: pages keep their own look.
+    // To bring them back: restore web_styles::style_for_host here and web_styles::init_background in main().
+    String::new()
 }
 
 /// Deletes the site's data when the last tab using it is gone (if enabled and not kept by a rule).
@@ -5374,24 +5389,65 @@ fn snap_active(app: &AppState, proxy: &EventLoopProxy<UserEvent>) {
     }
 }
 
+/// The edge a pointer left the window through, when it was near that edge one step earlier and is now within `reach` outside it.
+/// `rect` is (left, top, right, bottom).
+fn overshoot_edge(prev: (i32, i32), now: (i32, i32), rect: (i32, i32, i32, i32), reach: i32) -> Option<&'static str> {
+    let (l, t, r, b) = rect;
+    let (in_x, in_y) = (prev.0 >= l && prev.0 < r, prev.1 >= t && prev.1 < b);
+    if in_x && now.1 < t && prev.1 - t <= reach && t - now.1 <= reach {
+        Some("top")
+    } else if in_x && now.1 >= b && b - prev.1 <= reach && now.1 - b <= reach {
+        Some("bottom")
+    } else if in_y && now.0 < l && prev.0 - l <= reach && l - now.0 <= reach {
+        Some("left")
+    } else if in_y && now.0 >= r && r - prev.0 <= reach && now.0 - r <= reach {
+        Some("right")
+    } else {
+        None
+    }
+}
+
 /// Windows: same as the macOS watcher below. A page's script can go silent (dead or hung page process), and the bar must still come.
 #[cfg(target_os = "windows")]
 fn spawn_edge_watch(main: isize, scale: f64, proxy: EventLoopProxy<UserEvent>) {
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, GetWindowRect};
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(100));
-        let (mut p, mut r) = (POINT { x: 0, y: 0 }, RECT { left: 0, top: 0, right: 0, bottom: 0 });
-        let ok = unsafe { GetForegroundWindow() as isize == main && GetCursorPos(&mut p) != 0 && GetWindowRect(main as _, &mut r) != 0 };
-        if !ok || p.x < r.left || p.x >= r.right || p.y < r.top || p.y >= r.bottom {
-            continue;
-        }
-        // The event handler ignores the edge that does not match the layout, and a pinned bar
-        let band = (18.0 * scale) as i32;
-        let thin = (3.0 * scale) as i32;
-        for (near, edge) in [(p.x - r.left <= band, "left"), (p.y - r.top <= band, "top"), (r.right - p.x <= thin, "right"), (r.bottom - p.y <= thin * 2, "bottom")] {
-            if near && proxy.send_event(UserEvent::Ipc(IpcCmd::EdgeHit { edge: edge.into() })).is_err() {
-                return;
+    std::thread::spawn(move || {
+        let mut prev: Option<(i32, i32)> = None;
+        let mut tick = 0u32;
+        loop {
+            std::thread::sleep(Duration::from_millis(40));
+            tick = tick.wrapping_add(1);
+            let (mut p, mut r) = (POINT { x: 0, y: 0 }, RECT { left: 0, top: 0, right: 0, bottom: 0 });
+            let ok = unsafe { GetForegroundWindow() as isize == main && GetCursorPos(&mut p) != 0 && GetWindowRect(main as _, &mut r) != 0 };
+            if !ok {
+                prev = None;
+                continue;
+            }
+            let inside = p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
+            if !inside {
+                // Went past an edge right after being near it: the user overshot the bar, tell the loop
+                if let Some((px, py)) = prev.take() {
+                    let edge = overshoot_edge((px, py), (p.x, p.y), (r.left, r.top, r.right, r.bottom), (200.0 * scale) as i32);
+                    if let Some(e) = edge {
+                        if proxy.send_event(UserEvent::Ipc(IpcCmd::EdgeOvershoot { edge: e.into() })).is_err() {
+                            return;
+                        }
+                    }
+                }
+                continue;
+            }
+            prev = Some((p.x, p.y));
+            if tick % 3 != 0 {
+                continue;
+            }
+            // The event handler ignores the edge that does not match the layout, and a pinned bar
+            let band = (18.0 * scale) as i32;
+            let thin = (3.0 * scale) as i32;
+            for (near, edge) in [(p.x - r.left <= band, "left"), (p.y - r.top <= band, "top"), (r.right - p.x <= thin, "right"), (r.bottom - p.y <= thin * 2, "bottom")] {
+                if near && proxy.send_event(UserEvent::Ipc(IpcCmd::EdgeHit { edge: edge.into() })).is_err() {
+                    return;
+                }
             }
         }
     });
@@ -5473,6 +5529,8 @@ fn push_ui_state(ui_webview: &WebView, app: &AppState) {
         force_web_transparency: app.force_web_transparency,
         top_drag: app.top_drag,
         ws_tint: app.ws_tint,
+        dl_wave: app.dl_wave,
+        dl_sound: app.dl_sound,
         search_engine: app.search_engine.as_str(),
         homepage: app.homepage.clone(),
         restore_session: app.restore_session,
@@ -5618,6 +5676,11 @@ fn try_forward_to_running_instance(urls: &[String]) -> Option<std::net::TcpListe
 
 /// Hang detector: the event loop must answer a ping every 500 ms. When it stays silent for 3 s, the
 /// event it is stuck in goes to hang.log (an empty "idle" means it is stuck outside our handlers).
+/// Until this time (unix ms) the bar stays out after the pointer overshot its edge
+static BAR_HOLD_UNTIL: AtomicU64 = AtomicU64::new(0);
+fn unix_ms() -> u64 {
+    std::time::UNIX_EPOCH.elapsed().map(|d| d.as_millis() as u64).unwrap_or(0)
+}
 static LOOP_ACK: AtomicU64 = AtomicU64::new(0);
 static LOOP_NOW: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
@@ -5656,6 +5719,20 @@ fn log_hang(line: &str) {
             let secs = std::time::UNIX_EPOCH.elapsed().map(|d| d.as_secs()).unwrap_or(0);
             let _ = writeln!(f, "{secs} {line}");
         }
+    }
+}
+
+#[cfg(test)]
+mod overshoot_tests {
+    use super::overshoot_edge;
+    #[test]
+    fn overshoot_only_counts_near_the_edge_and_just_outside() {
+        let win = (0, 100, 1000, 800);
+        assert_eq!(overshoot_edge((500, 130), (500, 60), win, 200), Some("top"));
+        assert_eq!(overshoot_edge((500, 400), (500, 60), win, 200), None); // was far from the edge
+        assert_eq!(overshoot_edge((500, 130), (500, -400), win, 200), None); // went far away
+        assert_eq!(overshoot_edge((1900, 130), (1900, 60), win, 200), None); // beside the window
+        assert_eq!(overshoot_edge((990, 400), (1040, 400), win, 200), Some("right"));
     }
 }
 
@@ -5767,10 +5844,6 @@ fn main() {
         use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
         let _ = apply_vibrancy(&main_window, NSVisualEffectMaterial::UnderWindowBackground, Some(NSVisualEffectState::Active), None);
     }
-    let proxy_styles = proxy.clone();
-    web_styles::init_background(data_dir(), move || {
-        let _ = proxy_styles.send_event(UserEvent::WebStylesLoaded);
-    });
     adblock::init_background(data_dir(), saved.block_trackers);
     safety::init_background(data_dir());
     let mut yt_tweaks = saved.yt_tweaks;
@@ -5876,6 +5949,8 @@ fn main() {
         force_web_transparency: saved.force_web_transparency,
         top_drag: saved.top_drag,
         ws_tint: saved.ws_tint,
+        dl_wave: saved.dl_wave,
+        dl_sound: saved.dl_sound,
         quick_links: saved.quick_links,
         search_engine: initial_engine,
         homepage: saved.homepage.clone(),
@@ -6311,7 +6386,10 @@ fn main() {
                 }
                 UserEvent::DropCleaners => cleaners.clear(),
                 UserEvent::ReplenishWarm { seq } => {
-                    if seq == ctxs.warm_seq.load(Ordering::Relaxed) {
+                    if seq == ctxs.warm_seq.load(Ordering::Relaxed) && app.overlay == OverlayState::BarInput {
+                        // Building a webview blocks the loop for seconds under load (hang.log: 12 s) and freezes the open bar
+                        ctxs.schedule_replenish(&proxy, 1500);
+                    } else if seq == ctxs.warm_seq.load(Ordering::Relaxed) {
                         let ws = cur_ws(&app);
                         let opts = app.tab_opts(1.0, false);
                         let sig = opts.warm_sig();
@@ -7000,6 +7078,7 @@ fn main() {
                     );
                     trim_downloads(&mut app.downloads);
                     save_downloads(&app.downloads);
+                        let _ = proxy.send_event(UserEvent::Ipc(IpcCmd::PeekBar));
                     push_ui_state(&ui_webview, &app);
                 }
                 UserEvent::DownloadCompleted {
@@ -7028,6 +7107,9 @@ fn main() {
                             saved_path = Some(PathBuf::from(&item.path));
                         }
                         item.status = if ok { "done".into() } else { "failed".into() };
+                    }
+                    if ok && app.dl_wave {
+                        let _ = proxy.send_event(UserEvent::Ipc(IpcCmd::PeekBar));
                     }
                     if ok {
                         if let Some(p) = saved_path {
@@ -7086,6 +7168,9 @@ fn main() {
                         };
                     }
                     save_downloads(&app.downloads);
+                    if ok && app.dl_wave {
+                        let _ = proxy.send_event(UserEvent::Ipc(IpcCmd::PeekBar));
+                    }
                     push_ui_state(&ui_webview, &app);
                 }
                 UserEvent::PickedDownloadDir(dir) => {
@@ -7202,6 +7287,7 @@ fn main() {
                         );
                         trim_downloads(&mut app.downloads);
                         save_downloads(&app.downloads);
+                        let _ = proxy.send_event(UserEvent::Ipc(IpcCmd::PeekBar));
                         app.status_notice = "Torrent iniciado en Descargas (Ctrl+J)".into();
                         push_ui_state(&ui_webview, &app);
 
@@ -7262,6 +7348,7 @@ fn main() {
                         );
                         trim_downloads(&mut app.downloads);
                         save_downloads(&app.downloads);
+                        let _ = proxy.send_event(UserEvent::Ipc(IpcCmd::PeekBar));
                         push_ui_state(&ui_webview, &app);
 
                         let p = proxy.clone();
@@ -7308,6 +7395,27 @@ fn main() {
                             });
                         }
                     }
+                    IpcCmd::EdgeOvershoot { edge } => {
+                        // The pointer shot past the bar's edge and out of the window: show the bar for a second to let it come back
+                        let wants = edge == match (app.layout, app.bar_flip) {
+                            (LayoutMode::Sidebar, false) => "left",
+                            (LayoutMode::Sidebar, true) => "right",
+                            (LayoutMode::Topbar, false) => "top",
+                            (LayoutMode::Topbar, true) => "bottom",
+                        };
+                        if wants && !app.pinned && matches!(app.overlay, OverlayState::Hidden | OverlayState::BarOpen) {
+                            BAR_HOLD_UNTIL.store(unix_ms() + 1000, Ordering::Relaxed);
+                            if app.overlay == OverlayState::Hidden {
+                                app.overlay = OverlayState::BarOpen;
+                                sync_overlay(&main_window, &ui_window, &mut app, &proxy, true);
+                            }
+                            let p = proxy.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(1050));
+                                let _ = p.send_event(UserEvent::Ipc(IpcCmd::CloseBar));
+                            });
+                        }
+                    }
                     IpcCmd::EdgeHit { edge } => {
                         let matches = edge == match (app.layout, app.bar_flip) {
                             (LayoutMode::Sidebar, false) => "left",
@@ -7320,7 +7428,22 @@ fn main() {
                             sync_overlay(&main_window, &ui_window, &mut app, &proxy, true);
                         }
                     }
+                    IpcCmd::PeekBar => {
+                        // A download started: a hidden bar comes out so its button can show it, then goes back
+                        if !app.pinned && app.overlay == OverlayState::Hidden {
+                            app.overlay = OverlayState::BarOpen;
+                            sync_overlay(&main_window, &ui_window, &mut app, &proxy, true);
+                            let p = proxy.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(3500));
+                                let _ = p.send_event(UserEvent::Ipc(IpcCmd::CloseBar));
+                            });
+                        }
+                    }
                     IpcCmd::CloseBar => {
+                        if unix_ms() < BAR_HOLD_UNTIL.load(Ordering::Relaxed) {
+                            return;
+                        }
                         bar_menu.hide();
                         // never hide from under the pointer, whatever the page's mouse events said
                         if !app.pinned && app.overlay == OverlayState::BarOpen && !pointer_over(&ui_window) {
@@ -7343,6 +7466,13 @@ fn main() {
                         sync_overlay(&main_window, &ui_window, &mut app, &proxy, false);
                         ui_window.set_focus();
                         let _ = ui_webview.focus();
+                    }
+                    IpcCmd::RefocusBar => {
+                        // Something took the focus while the user was typing in the new-tab box
+                        if app.overlay == OverlayState::BarInput {
+                            ui_window.set_focus();
+                            let _ = ui_webview.focus();
+                        }
                     }
                     IpcCmd::CloseInlineNewTab => {
                         if app.overlay == OverlayState::BarInput {
@@ -7661,6 +7791,16 @@ fn main() {
                         app.top_drag = enabled;
                         save_settings(&app);
                         sync_tab_prefs(&app);
+                        push_ui_state(&ui_webview, &app);
+                    }
+                    IpcCmd::SetDlWave { enabled } => {
+                        app.dl_wave = enabled;
+                        save_settings(&app);
+                        push_ui_state(&ui_webview, &app);
+                    }
+                    IpcCmd::SetDlSound { enabled } => {
+                        app.dl_sound = enabled;
+                        save_settings(&app);
                         push_ui_state(&ui_webview, &app);
                     }
                     IpcCmd::SetWsTint { enabled } => {
@@ -8428,6 +8568,8 @@ fn main() {
                         app.force_web_transparency = def.force_web_transparency;
                         app.top_drag = def.top_drag;
                         app.ws_tint = def.ws_tint;
+                        app.dl_wave = def.dl_wave;
+                        app.dl_sound = def.dl_sound;
                         app.search_engine = SearchEngine::from_str(&def.search_engine);
                         app.homepage = def.homepage;
                         app.hidden_icons.clear();
@@ -8834,6 +8976,9 @@ fn main() {
                                 #[cfg(target_os = "windows")]
                                 platform::set_muted(&warm.webview, true);
                                 let _ = warm.webview.load_url(&url);
+                                if app.overlay == OverlayState::BarInput {
+                                    let _ = ui_webview.focus();
+                                }
                                 static SEQ: AtomicU64 = AtomicU64::new(1);
                                 let seq = SEQ.fetch_add(1, Ordering::Relaxed);
                                 ctxs.pre = Some(Pre { url, seq, warm });

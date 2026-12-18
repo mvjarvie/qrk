@@ -482,13 +482,35 @@
 
   /* Top bar: no dock, the downloads button shows a progress ring instead */
   body.mode-topbar #dl-dock { display: none !important; }
+  /* Downloads button: while something downloads, a band of the space colour sweeps the icon top to bottom;
+     when all are done it stays in that colour until opened. It shows even if hidden from the bar. */
   #btn-dl-quick { position: relative; }
-  #btn-dl-quick.dl-active::after {
-    content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
-    background: conic-gradient(var(--text) calc(var(--p) * 1%), var(--hairline-strong) 0);
-    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
-            mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
+  #btn-dl-quick.icon-hidden.dl-live, #btn-dl-quick.icon-hidden.dl-done { display: inline-flex !important; }
+  #btn-dl-quick.dl-done { color: var(--dl-c); }
+  #btn-dl-quick.dl-live { color: color-mix(in srgb, var(--dl-c) 60%, var(--text-dim)); }
+  #btn-dl-quick.dl-live::after {
+    content: ""; position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; transform: translate(-50%, -50%); pointer-events: none;
+    background: linear-gradient(180deg, transparent 0%, var(--dl-c) 40%, #fff 50%, var(--dl-c) 60%, transparent 100%) 0 0 / 100% 200%;
+    -webkit-mask: var(--dl-ico) center / 100% 100% no-repeat; mask: var(--dl-ico) center / 100% 100% no-repeat;
+    filter: drop-shadow(0 0 4px var(--dl-c)); animation: dl-sweep 1.1s linear infinite;
   }
+  @keyframes dl-sweep { from { background-position: 0 100%; } to { background-position: 0 0; } }
+  #btn-dl-quick.dl-start { animation: dl-pop .5s cubic-bezier(.2,.8,.2,1); }
+  #btn-dl-quick.dl-start::before {
+    content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+    border: 2px solid var(--dl-c); animation: dl-ring .7s ease-out forwards;
+  }
+  /* Finished: a wave of the space colour spreads from the button; the bar is shown for a moment so it is seen anywhere */
+  #btn-dl-quick.dl-wave { position: relative; z-index: 5; }
+  #dl-wave { position: fixed; z-index: 9999; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; pointer-events: none;
+    border: 2px solid var(--dl-c); background: radial-gradient(circle, transparent 55%, color-mix(in srgb, var(--dl-c) 70%, transparent) 100%); box-shadow: 0 0 14px var(--dl-c), inset 0 0 10px var(--dl-c);
+    animation: dl-wave 1.3s cubic-bezier(.15,.6,.3,1) forwards; }
+  #dl-wave.b { animation-delay: .22s; opacity: 0; animation-fill-mode: both; }
+  @keyframes dl-wave { 0% { transform: scale(1); opacity: .95; } 100% { transform: scale(60); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { #dl-wave { animation-duration: .01s; } }
+  @keyframes dl-pop { 0% { transform: scale(.7); } 45% { transform: scale(1.15); } 100% { transform: scale(1); } }
+  @keyframes dl-ring { from { transform: scale(.6); opacity: .9; } to { transform: scale(2.2); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { #btn-dl-quick.dl-live::after { animation: none; background-position: 0 50%; } #btn-dl-quick.dl-start, #btn-dl-quick.dl-start::before { animation: none; } }
   body.mode-topbar .dl-dock-head { display: none; }
   body.mode-topbar .dl-dock-list { flex-direction: row; max-height: none; overflow: visible; }
   body.mode-topbar .dl-card {
@@ -883,8 +905,8 @@
           <button class="stab-btn" data-pane="appearance">Apariencia</button>
           <button class="stab-btn" data-pane="privacy">Privacidad</button>
           <button class="stab-btn" data-pane="performance">Rendimiento</button>
-          <button class="stab-btn" data-pane="downloads">Descargas</button>
           <div class="nav-label">Biblioteca</div>
+          <button class="stab-btn" data-pane="downloads">Descargas</button>
           <button class="stab-btn" data-pane="bookmarks">Favoritos</button>
           <button class="stab-btn" data-pane="history">Historial</button>
           <button class="stab-btn" data-pane="passwords">Contraseñas</button>
@@ -1075,7 +1097,7 @@
             </div>
             <button class="switch" id="sw-web-trans"></button>
           </div>
-          <div class="set-row">
+          <div class="set-row" hidden>
             <div class="set-label">
               <strong>Forzar translucidez en todas las webs</strong>
               <small>Aplica transparencia universal en sitios sin tema propio</small>
@@ -1232,8 +1254,21 @@
             <div class="btn-row">
               <button class="action-btn" id="btn-pick-dldir2">Cambiar...</button>
               <button class="action-btn" id="btn-downloads">Abrir</button>
-              <button class="action-btn danger" id="btn-clear-downloads" title="Limpiar completadas y fallidas">Limpiar</button>
             </div>
+          </div>
+          <div class="set-row">
+            <div class="set-label">
+              <strong>Onda al terminar una descarga</strong>
+              <small>Muestra la barra un momento y lanza una onda del color del espacio desde el botón de Descargas</small>
+            </div>
+            <button class="switch" id="sw-dl-wave"></button>
+          </div>
+          <div class="set-row">
+            <div class="set-label">
+              <strong>Sonido suave al terminar</strong>
+              <small>Un tono muy bajo al acabar una descarga (solo si la onda está activa)</small>
+            </div>
+            <button class="switch" id="sw-dl-sound"></button>
           </div>
           <div class="set-row">
             <input class="text-input full" id="inp-accel-url" type="text" placeholder="Pegar URL directa, magnet:? o enlace .torrent..." />
@@ -1242,6 +1277,7 @@
               <button class="action-btn" id="btn-accel-go">Descargar</button>
             </div>
           </div>
+          <div class="set-row" style="padding:4px 0 8px;justify-content:flex-end"><button class="action-btn danger" id="btn-clear-downloads" title="Quita todas las descargas de la lista (no borra los archivos)">Borrar todo</button></div>
           <div class="list-box" id="downloads-list"></div>
         </div>
 
@@ -1427,6 +1463,8 @@
   const swAutohide = document.getElementById('sw-autohide');
   const swTopdrag = document.getElementById('sw-topdrag');
   const swWsTint = document.getElementById('sw-ws-tint');
+  const swDlWave = document.getElementById('sw-dl-wave');
+  const swDlSound = document.getElementById('sw-dl-sound');
   const swWebTrans = document.getElementById('sw-web-trans');
   const swForceTrans = document.getElementById('sw-force-trans');
   const swRestore = document.getElementById('sw-restore');
@@ -1690,12 +1728,46 @@
   }
 
   const btnDlQuick = document.getElementById('btn-dl-quick');
+  btnDlQuick.style.setProperty('--dl-ico', 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>') + '")');
+  let dlSeenIds = null, dlUnseenDone = false, dlAudio = null;
+  function dlFinishFx() {
+    if (!state.dlWave) return;
+    setTimeout(() => { // the bar needs a moment to come out
+      const r = btnDlQuick.getBoundingClientRect();
+      if (!r.width) return;
+      for (const cls of ['a', 'b']) {
+        const w = document.createElement('div');
+        w.id = 'dl-wave'; w.className = cls;
+        w.style.left = (r.left + r.width / 2) + 'px'; w.style.top = (r.top + r.height / 2) + 'px';
+        w.style.setProperty('--dl-c', btnDlQuick.style.getPropertyValue('--dl-c'));
+        document.body.appendChild(w);
+        setTimeout(() => w.remove(), 1700);
+      }
+    }, 250);
+    if (state.dlSound) {
+      try {
+        dlAudio = dlAudio || new AudioContext();
+        const t = dlAudio.currentTime, g = dlAudio.createGain();
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.035, t + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+        g.connect(dlAudio.destination);
+        [[659.25, 0], [880, 0.12]].forEach(([f, d]) => { const o = dlAudio.createOscillator(); o.type = 'sine'; o.frequency.value = f; o.connect(g); o.start(t + d); o.stop(t + 0.6); });
+      } catch (_) {}
+    }
+  }
   function renderDlRing() {
-    const act = (state.downloads || []).filter(d => d.status === 'downloading' || d.status === 'paused');
+    const all = state.downloads || [];
+    const act = all.filter(d => d.status === 'downloading' || d.status === 'paused');
     const tot = act.reduce((a, d) => a + (d.total || 0), 0);
     const pct = tot ? Math.min(100, Math.round(act.reduce((a, d) => a + (d.downloaded || 0), 0) / tot * 100)) : 0;
-    btnDlQuick.classList.toggle('dl-active', act.length > 0);
-    btnDlQuick.style.setProperty('--p', pct);
+    // A download that was not there before = just started (the first sync only records what exists)
+    const fresh = dlSeenIds && all.some(d => !dlSeenIds.has(d.id) && d.status === 'downloading');
+    if (dlSeenIds && [...dlSeenIds.entries()].some(([id, st]) => st === 'downloading' && all.find(d => d.id === id)?.status === 'done')) { dlUnseenDone = true; dlFinishFx(); }
+    dlSeenIds = new Map(all.map(d => [d.id, d.status]));
+    const ws = (state.workspaces || []).find(x => x.id === state.activeWs) || (state.workspaces || [])[0];
+    btnDlQuick.style.setProperty('--dl-c', (ws && ws.color) || '#8b8bf5');
+    btnDlQuick.classList.toggle('dl-live', act.length > 0);
+    btnDlQuick.classList.toggle('dl-done', act.length === 0 && dlUnseenDone);
+    if (fresh) { dlUnseenDone = false; btnDlQuick.classList.remove('dl-start'); void btnDlQuick.offsetWidth; btnDlQuick.classList.add('dl-start'); setTimeout(() => btnDlQuick.classList.remove('dl-start'), 800); }
     btnDlQuick.title = act.length ? `Descargas: ${act.length} activa${act.length > 1 ? 's' : ''} · ${pct}% (Ctrl+J)` : 'Descargas (Ctrl+J)';
   }
   function renderDlDock() {
@@ -2554,6 +2626,7 @@ function applyTint() {
     document.body.className = (state.layout === 'sidebar' ? 'mode-sidebar' : 'mode-topbar') + (state.flip ? ' bar-flip' : '') + (modalOpen ? ' modal-open' : '') + (IS_MAC ? ' os-mac' : '');
     applyTint(); // the line above rewrites every body class, the tint one included
     applyHiddenIcons();
+    renderDlRing();
     requestAnimationFrame(fitSidebar);
     renderMiniPlayer();
     requestAnimationFrame(sendCompactHeight);
@@ -2586,6 +2659,8 @@ function applyTint() {
     swAutohide.classList.toggle('on', !state.pinned);
     swTopdrag.classList.toggle('on', state.topDrag);
     swWsTint.classList.toggle('on', state.wsTint);
+    swDlWave.classList.toggle('on', state.dlWave);
+    swDlSound.classList.toggle('on', state.dlSound);
     swWebTrans.classList.toggle('on', state.webTransparency);
     swForceTrans.classList.toggle('on', state.forceWebTransparency);
     swRestore.classList.toggle('on', state.restoreSession);
@@ -3151,7 +3226,7 @@ function applyTint() {
     hideTimer = setTimeout(() => {
       if (state.pinned || state.paletteOpen || state.settingsOpen || tabCtx.classList.contains('open') || bmMenuPath) return;
       send({ cmd: 'close_bar' });
-    }, 105);
+    }, 320); // long enough to steer the pointer back onto the bar
   }
 
   chromeEl.addEventListener('mouseenter', () => { pointerInChrome = true; clearTimeout(hideTimer); });
@@ -3468,6 +3543,7 @@ function applyTint() {
     if (notifyRust) send({ cmd: 'close_inline_new_tab' });
   }
 
+  let lastInlineKey = 0, inlineRefocus = 0;
   function openInlineNewTab(fromRust = false) {
     clearTimeout(hideTimer); closeCtx(); hidePreview(); closeBmMenu();
     if (state.paletteOpen) closePalette();
@@ -3708,10 +3784,19 @@ function applyTint() {
         setTimeout(() => { if (inlineNewTabOpen) inp.focus(); }, 20);
         return;
       }
+      // Focus lost while keys were still arriving: something else took it, not the user. Take it back.
+      if (performance.now() - lastInlineKey < 600 && inlineRefocus < 4) {
+        inlineRefocus++;
+        send({ cmd: 'refocus_bar' });
+        setTimeout(() => { if (inlineNewTabOpen) inp.focus(); }, 30);
+        return;
+      }
       setTimeout(() => {
-        if (inlineNewTabOpen && document.activeElement !== inp) closeInlineNewTab(true);
+        if (inlineNewTabOpen && (document.activeElement !== inp || !document.hasFocus())) closeInlineNewTab(true);
       }, 80);
     });
+    inp.addEventListener('keydown', () => { lastInlineKey = performance.now(); });
+    inp.addEventListener('input', () => { inlineRefocus = 0; });
     setTimeout(() => { if (inlineNewTabOpen) inp.focus(); }, 15);
   }
 
@@ -3870,7 +3955,7 @@ function applyTint() {
   document.getElementById('btn-reload').addEventListener('click', () => send({ cmd: 'reload' }));
   document.getElementById('btn-home').addEventListener('click', () => send({ cmd: 'go_home' }));
   document.getElementById('btn-history-quick').addEventListener('click', () => openSettings('history'));
-  document.getElementById('btn-dl-quick').addEventListener('click', () => openSettings('downloads'));
+  document.getElementById('btn-dl-quick').addEventListener('click', () => { dlUnseenDone = false; renderDlRing(); openSettings('downloads'); });
   document.getElementById('btn-find').addEventListener('click', () => send({ cmd: 'find_in_page' }));
   document.getElementById('btn-min').addEventListener('click', () => send({ cmd: 'minimize' }));
   document.getElementById('btn-max').addEventListener('click', () => send({ cmd: 'maximize' }));
@@ -3905,6 +3990,8 @@ function applyTint() {
   swAutohide.addEventListener('click', () => send({ cmd: 'toggle_pin' }));
   swTopdrag.addEventListener('click', () => send({ cmd: 'set_top_drag', enabled: !state.topDrag }));
   swWsTint.addEventListener('click', () => send({ cmd: 'set_ws_tint', enabled: !state.wsTint }));
+  swDlWave.addEventListener('click', () => send({ cmd: 'set_dl_wave', enabled: !state.dlWave }));
+  swDlSound.addEventListener('click', () => send({ cmd: 'set_dl_sound', enabled: !state.dlSound }));
   swWebTrans.addEventListener('click', () => send({ cmd: 'set_web_transparency', enabled: !state.webTransparency }));
   swForceTrans.addEventListener('click', () => send({ cmd: 'set_force_web_transparency', enabled: !state.forceWebTransparency }));
   swRestore.addEventListener('click', () => send({ cmd: 'set_restore_session', enabled: !state.restoreSession }));
@@ -4092,6 +4179,8 @@ function applyTint() {
     state.workspaces = nextState.workspaces || [];
     state.activeWs = nextState.active_ws;
     state.wsTint = nextState.ws_tint !== false;
+    state.dlWave = nextState.dl_wave !== false;
+    state.dlSound = nextState.dl_sound === true;
     applyTint();
     state.translateOk = !!nextState.translate_ok;
     state.translateLang = nextState.translate_lang || 'auto';
