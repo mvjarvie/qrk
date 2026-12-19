@@ -80,7 +80,8 @@ pub fn set_auto(on: bool) {
 }
 
 fn ver_tuple(v: &str) -> Vec<u64> {
-    v.trim().trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect()
+    // Cargo only takes three numbers, so a same-version rebuild is "0.2.3+1" here and "v0.2.3.1" as release tag
+    v.trim().trim_start_matches('v').split(['.', '+']).map(|p| p.parse().unwrap_or(0)).collect()
 }
 
 fn set_status(status: &'static str) {
@@ -253,7 +254,7 @@ pub fn take_changelog() -> Option<String> {
     }
     let first = sv.seen.is_empty();
     sv.seen = CURRENT.to_string();
-    let notes = (sv.notes_ver == CURRENT).then(|| sv.notes.clone());
+    let notes = (ver_tuple(&sv.notes_ver) == ver_tuple(CURRENT)).then(|| sv.notes.clone());
     store(&sv);
     if first {
         return None;
@@ -304,5 +305,7 @@ mod tests {
     fn versions_compare_numerically() {
         assert!(ver_tuple("v0.10.0") > ver_tuple("0.9.9"));
         assert!(ver_tuple("0.2.0") <= ver_tuple("0.2.0"));
+        assert!(ver_tuple("v0.2.3.1") > ver_tuple("0.2.3"));
+        assert_eq!(ver_tuple("v0.2.3.1"), ver_tuple("0.2.3+1"));
     }
 }
