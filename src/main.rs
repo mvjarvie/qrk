@@ -1613,6 +1613,7 @@ struct SavedSettings {
     ws_tint: bool,
     dl_wave: bool,
     dl_sound: bool,
+    newtab_start: bool,
     /// (title, url) shown on the start page
     quick_links: Vec<(String, String)>,
     search_engine: String,
@@ -1732,6 +1733,7 @@ impl Default for SavedSettings {
             ws_tint: true,
             dl_wave: true,
             dl_sound: false,
+            newtab_start: false,
             quick_links: default_quick_links(),
             search_engine: "ddg".into(),
             homepage: "qrk://start".into(),
@@ -1999,6 +2001,7 @@ fn save_settings(app: &AppState) {
         ws_tint: app.ws_tint,
         dl_wave: app.dl_wave,
         dl_sound: app.dl_sound,
+        newtab_start: app.newtab_start,
         quick_links: app.quick_links.clone(),
         search_engine: app.search_engine.as_str().into(),
         homepage: app.homepage.clone(),
@@ -2174,6 +2177,7 @@ enum IpcCmd {
     DownloadUpdate,
     ApplyUpdate,
     SetDlSound { enabled: bool },
+    SetNewtabStart { enabled: bool },
     SetSearchEngine { engine: String },
     SetHomepage { url: String },
     SetRestoreSession { enabled: bool },
@@ -2387,6 +2391,7 @@ struct UiStateDto {
     ws_tint: bool,
     dl_wave: bool,
     dl_sound: bool,
+    newtab_start: bool,
     update: updater::Snapshot,
     search_engine: &'static str,
     homepage: String,
@@ -3206,6 +3211,7 @@ struct AppState {
     ws_tint: bool,
     dl_wave: bool,
     dl_sound: bool,
+    newtab_start: bool,
     quick_links: Vec<(String, String)>,
     search_engine: SearchEngine,
     homepage: String,
@@ -5538,6 +5544,7 @@ fn push_ui_state(ui_webview: &WebView, app: &AppState) {
         ws_tint: app.ws_tint,
         dl_wave: app.dl_wave,
         dl_sound: app.dl_sound,
+        newtab_start: app.newtab_start,
         update: updater::snapshot(),
         search_engine: app.search_engine.as_str(),
         homepage: app.homepage.clone(),
@@ -5959,6 +5966,7 @@ fn main() {
         ws_tint: saved.ws_tint,
         dl_wave: saved.dl_wave,
         dl_sound: saved.dl_sound,
+        newtab_start: saved.newtab_start,
         quick_links: saved.quick_links,
         search_engine: initial_engine,
         homepage: saved.homepage.clone(),
@@ -7591,7 +7599,9 @@ fn main() {
                         focus_active_webview(&main_window, &app);
                     }
                     IpcCmd::HotkeyPalette { new_tab } => {
-                        if new_tab {
+                        if new_tab && app.newtab_start {
+                            let _ = proxy.send_event(UserEvent::Ipc(IpcCmd::NewTab { input: "qrk://start".into() }));
+                        } else if new_tab {
                             app.overlay = OverlayState::BarInput;
                             sync_overlay(&main_window, &ui_window, &mut app, &proxy, false);
                             ui_window.set_focus();
@@ -7839,6 +7849,11 @@ fn main() {
                     }
                     IpcCmd::SetDlSound { enabled } => {
                         app.dl_sound = enabled;
+                        save_settings(&app);
+                        push_ui_state(&ui_webview, &app);
+                    }
+                    IpcCmd::SetNewtabStart { enabled } => {
+                        app.newtab_start = enabled;
                         save_settings(&app);
                         push_ui_state(&ui_webview, &app);
                     }
@@ -8609,6 +8624,7 @@ fn main() {
                         app.ws_tint = def.ws_tint;
                         app.dl_wave = def.dl_wave;
                         app.dl_sound = def.dl_sound;
+                        app.newtab_start = def.newtab_start;
                         app.search_engine = SearchEngine::from_str(&def.search_engine);
                         app.homepage = def.homepage;
                         app.hidden_icons.clear();
@@ -8835,7 +8851,8 @@ fn main() {
                     }
                     IpcCmd::GoHome => {
                         let home = app.homepage.clone();
-                        let _ = proxy.send_event(UserEvent::Ipc(IpcCmd::Navigate { input: home }));
+                        let private = app.active_tab().is_some_and(|t| t.private);
+                        let _ = proxy.send_event(UserEvent::OpenLinkTab { url: home, private, opener: None });
                     }
                     IpcCmd::FindInPage => {
                         if let Some(wv) = app.active_tab().and_then(|t| t.webview.as_ref()) {

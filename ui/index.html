@@ -484,8 +484,8 @@
   body.mode-topbar #dl-dock { display: none !important; }
   /* Downloads button: while something downloads, a band of the space colour sweeps the icon top to bottom;
      when all are done it stays in that colour until opened. It shows even if hidden from the bar. */
-  .update-tab { background: color-mix(in srgb, var(--ws, #8b8bf5) 24%, transparent); color: var(--text); font-weight: 600; white-space: nowrap; border: 0; font-family: inherit; font-size: inherit; }
-  .update-tab:hover { background: color-mix(in srgb, var(--ws, #8b8bf5) 38%, transparent); }
+  .update-tab { background: var(--surface-active); box-shadow: inset 0 0 0 1px var(--hairline-strong); color: var(--text); font-weight: 600; white-space: nowrap; justify-content: center; border: 0; font-family: inherit; font-size: 13px; }
+  .update-tab:hover { background: var(--surface-hover); }
   .update-tab[hidden] { display: none; }
   body.mode-topbar .tab.update-tab { width: auto; padding: 0 12px; order: 3; }
   .update-tab.busy { opacity: .6; pointer-events: none; }
@@ -816,13 +816,13 @@
 
     <div id="ext-bar"></div>
     <div class="tabs-wrap" id="tabs-list"></div>
-    <button class="tab update-tab" id="update-tab" hidden></button>
 
     <div id="mini-player" title="Ir a la pestaña">
       <span id="mp-fav"></span><span id="mp-title"></span>
       <button class="icon-btn" id="mp-btn"><svg viewBox="0 0 24 24"></svg></button>
     </div>
     <div id="dl-dock"></div>
+    <button class="tab update-tab" id="update-tab" hidden></button>
 
     <div class="footer-tools">
       <div style="display:flex;align-items:center;gap:2px;">
@@ -928,6 +928,13 @@
             </div>
             <button class="action-btn" id="btn-check-update">Buscar ahora</button>
             <button class="switch" id="sw-auto-update"></button>
+          </div>
+          <div class="set-row">
+            <div class="set-label">
+              <strong>Nueva pestaña abre la página de inicio</strong>
+              <small>Desactivado: Ctrl+T y el botón + abren una caja para escribir en la barra</small>
+            </div>
+            <button class="switch" id="sw-newtab-start"></button>
           </div>
           <div class="set-row">
             <div class="set-label">
@@ -1479,6 +1486,7 @@
   const swWsTint = document.getElementById('sw-ws-tint');
   const swDlWave = document.getElementById('sw-dl-wave');
   const swDlSound = document.getElementById('sw-dl-sound');
+  const swNewtabStart = document.getElementById('sw-newtab-start');
   const updateTab = document.getElementById('update-tab');
   const swAutoUpdate = document.getElementById('sw-auto-update');
   const btnCheckUpdate = document.getElementById('btn-check-update');
@@ -2679,6 +2687,7 @@ function applyTint() {
     swWsTint.classList.toggle('on', state.wsTint);
     swDlWave.classList.toggle('on', state.dlWave);
     swDlSound.classList.toggle('on', state.dlSound);
+    swNewtabStart.classList.toggle('on', !!state.newtabStart);
     renderUpdate();
     swWebTrans.classList.toggle('on', state.webTransparency);
     swForceTrans.classList.toggle('on', state.forceWebTransparency);
@@ -3567,6 +3576,7 @@ function applyTint() {
     clearTimeout(hideTimer); closeCtx(); hidePreview(); closeBmMenu();
     if (state.paletteOpen) closePalette();
     if (state.settingsOpen) closeSettings();
+    if (state.newtabStart) { send({ cmd: 'new_tab', input: 'qrk://start' }); return; }
     const existing = document.getElementById('inline-new-tab');
     if (existing) {
       const inp = existing.querySelector('input');
@@ -4010,6 +4020,7 @@ function applyTint() {
   swTopdrag.addEventListener('click', () => send({ cmd: 'set_top_drag', enabled: !state.topDrag }));
   swWsTint.addEventListener('click', () => send({ cmd: 'set_ws_tint', enabled: !state.wsTint }));
   swDlWave.addEventListener('click', () => send({ cmd: 'set_dl_wave', enabled: !state.dlWave }));
+  swNewtabStart.addEventListener('click', () => send({ cmd: 'set_newtab_start', enabled: !state.newtabStart }));
   swDlSound.addEventListener('click', () => send({ cmd: 'set_dl_sound', enabled: !state.dlSound }));
   swAutoUpdate.addEventListener('click', () => send({ cmd: 'set_auto_update', enabled: !state.update.auto }));
   btnCheckUpdate.addEventListener('click', () => send({ cmd: 'check_update' }));
@@ -4018,10 +4029,10 @@ function applyTint() {
     const u = state.update;
     if (!u) return;
     swAutoUpdate.classList.toggle('on', u.auto);
-    const label = { ready: 'Actualizado a ' + u.version + ' · Reiniciar', available: 'Actualización ' + u.version + ' · Descargar', downloading: 'Descargando ' + u.version + '…' }[u.status];
+    const label = { ready: 'Actualizar', available: 'Actualizar', downloading: 'Descargando…' }[u.status];
     updateTab.hidden = !label;
     if (label) { updateTab.textContent = label; updateTab.classList.toggle('busy', u.status === 'downloading'); }
-    updateTab.title = u.status === 'ready' ? 'Qrk se reiniciará para terminar la actualización' : '';
+    updateTab.title = u.status === 'ready' ? 'Qrk ' + u.version + ': se reiniciará para terminar la actualización' : 'Qrk ' + u.version;
     btnCheckUpdate.disabled = u.status === 'checking' || u.status === 'downloading';
     updateDesc.textContent = u.status === 'ready' ? 'Versión ' + u.version + ' lista: pulsa la pestaña para reiniciar'
       : u.status === 'checking' ? 'Buscando…' : 'Versión ' + u.current + (u.auto ? ' · descarga las novedades en segundo plano' : ' · solo avisa; tú decides cuándo descargar');
@@ -4215,6 +4226,7 @@ function applyTint() {
     state.wsTint = nextState.ws_tint !== false;
     state.dlWave = nextState.dl_wave !== false;
     state.dlSound = nextState.dl_sound === true;
+    state.newtabStart = nextState.newtab_start === true;
     state.update = nextState.update || { status: '', version: '', current: '', auto: true };
     applyTint();
     state.translateOk = !!nextState.translate_ok;
