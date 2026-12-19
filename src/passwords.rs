@@ -31,12 +31,6 @@ pub fn origin_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| format!("{scheme}://{host}/"))
 }
 
-/// True when both URLs have the same scheme and host.
-pub fn same_origin(a: &str, b: &str) -> bool {
-    let o = origin_of(a);
-    o.is_some() && o == origin_of(b)
-}
-
 /// Unguessable id that binds an in-page prompt to the pending request.
 pub fn token() -> String {
     use aes_gcm::aead::{rand_core::RngCore, OsRng};
@@ -244,15 +238,6 @@ mod tests {
         assert_eq!(origin_of("http://x.org/login?a=1").as_deref(), Some("http://x.org/"));
         assert_eq!(origin_of("javascript:alert(1)"), None);
         assert_eq!(origin_of(""), None);
-    }
-
-    #[test]
-    fn spa_url_cannot_pose_as_another_site() {
-        assert!(same_origin("https://a.com/x/y", "https://a.com/login"));
-        assert!(!same_origin("https://bank.com/", "https://evil.net/page"));
-        assert!(!same_origin("http://a.com/", "https://a.com/"));
-        assert!(!same_origin("https://a.com.evil.net/", "https://a.com/"));
-        assert!(!same_origin("about:blank", "about:blank"));
     }
 
     #[test]

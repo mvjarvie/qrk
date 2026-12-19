@@ -31,7 +31,6 @@ pub enum ContentIpcCmd {
     DragWindow,
     Maximize,
     RequestWebStyle { host: String },
-    SpaUrlChanged { url: String },
     CopyCleanLink,
     OpenBackground { url: String },
     PageText { text: String },
@@ -88,7 +87,6 @@ mod tests {
             r#"{"cmd":"pw_answer","token":"t"}"#,
             r#"{"cmd":"navigate"}"#,
             r#"{"cmd":"open_background","url":5}"#,
-            r#"{"cmd":"spa_url_changed"}"#,
         ] {
             assert!(serde_json::from_str::<ContentIpcCmd>(json).is_err(), "{json}");
         }

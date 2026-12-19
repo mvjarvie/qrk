@@ -12,6 +12,7 @@ Los navegadores basados en Chromium suelen gastar mucha RAM, y Qrk intenta no ha
 
 - Con un perfil vacío y una página abierta, Qrk usa unos **280 MB en total**, sumando todos sus procesos (el propio Qrk y los de WebView2). Es memoria privada medida con el Administrador de tareas de Windows, en una sola prueba, así que tómala como una referencia.
 - **Las pestañas que no usas se duermen** a los 15 minutos (se puede cambiar) y se liberan hasta que vuelves a ellas.
+- **Al cambiar de espacio**, las páginas del anterior se cierran al minuto (configurable).
 - La vista previa de cada pestaña muestra cuánta memoria usa.
 
 ## Qué tiene

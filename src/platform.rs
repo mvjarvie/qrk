@@ -6,7 +6,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     take_pwstr, CallDevToolsProtocolMethodCompletedHandler,
     GetNonDefaultPermissionSettingsCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
-    SetPermissionStateCompletedHandler,
+    SetPermissionStateCompletedHandler, SourceChangedEventHandler,
 };
 use windows::core::{Interface, BOOL, HSTRING, PWSTR};
 use wry::{WebView, WebViewExtWindows};
@@ -30,6 +30,27 @@ pub fn on_audio_changed(wv: &WebView, f: impl Fn(bool) + 'static) {
     let mut token = 0i64;
     unsafe {
         let _ = w8.add_IsDocumentPlayingAudioChanged(&handler, &mut token);
+    }
+}
+
+/// Calls f(url) when the address changes without loading a new document.
+pub fn on_same_document_nav(wv: &WebView, f: impl Fn(String) + 'static) {
+    let handler = SourceChangedEventHandler::create(Box::new(move |sender, args| {
+        let (Some(s), Some(args)) = (sender, args) else { return Ok(()) };
+        let mut new_document = BOOL(0);
+        let mut url = PWSTR::null();
+        unsafe {
+            args.IsNewDocument(&mut new_document)?;
+            if !new_document.as_bool() {
+                s.Source(&mut url)?;
+                f(take_pwstr(url));
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        let _ = wv.webview().add_SourceChanged(&handler, &mut token);
     }
 }
 

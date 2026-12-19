@@ -1226,6 +1226,18 @@
           </div>
           <div class="set-row">
             <div class="set-label">
+              <strong>Dormir los otros espacios</strong>
+              <small>Al cambiar de espacio, cierra las páginas del anterior (excepto fijadas y con sonido)</small>
+            </div>
+            <div class="seg" data-group="space_sleep_mins">
+              <button class="seg-btn" data-val="0">Nunca</button>
+              <button class="seg-btn" data-val="1">1m</button>
+              <button class="seg-btn" data-val="5">5m</button>
+              <button class="seg-btn" data-val="15">15m</button>
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="set-label">
               <strong>Cerrar pestañas sin usar</strong>
               <small>Pestañas temporales: se cierran tras horas sin mirarlas (excepto fijadas)</small>
             </div>
@@ -2680,6 +2692,7 @@ function applyTint() {
     syncSegGroup('search_engine', state.searchEngine);
     syncSegGroup('default_zoom', state.defaultZoom);
     syncSegGroup('auto_sleep_mins', state.autoSleepMins);
+    syncSegGroup('space_sleep_mins', state.spaceSleepMins);
     syncSegGroup('download_connections', state.downloadConnections);
 
     swAutohide.classList.toggle('on', !state.pinned);
@@ -4114,6 +4127,7 @@ function applyTint() {
         else if (group === 'search_engine') send({ cmd: 'set_search_engine', engine: val });
         else if (group === 'default_zoom') send({ cmd: 'set_default_zoom', zoom: parseFloat(val) });
         else if (group === 'auto_sleep_mins') send({ cmd: 'set_auto_sleep', mins: parseInt(val, 10) });
+        else if (group === 'space_sleep_mins') send({ cmd: 'set_space_sleep', mins: parseInt(val, 10) });
         else if (group === 'download_connections') send({ cmd: 'set_download_connections', conns: parseInt(val, 10) });
         else if (group === 'doh') send({ cmd: 'set_doh', provider: val });
         else if (group === 'auto_close_hours') send({ cmd: 'set_auto_close_hours', hours: parseInt(val, 10) });
@@ -4254,6 +4268,7 @@ function applyTint() {
     state.httpsOnly = nextState.https_only !== false;
     state.blockPopups = !!nextState.block_popups;
     state.autoSleepMins = nextState.auto_sleep_mins ?? 15;
+    state.spaceSleepMins = nextState.space_sleep_mins ?? 1;
     state.downloadDir = nextState.download_dir || '';
     state.downloadConnections = nextState.download_connections || 8;
     state.isBookmarked = !!nextState.is_bookmarked;

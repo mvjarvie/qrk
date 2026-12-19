@@ -267,28 +267,6 @@ const CONTENT_INIT_SCRIPT: &str = r#"
     window.FontFace = PatchedFontFace;
   }
 
-  if (isTop && location.protocol.startsWith('http')) {
-    let lastHref = location.href;
-    const notifyUrl = () => {
-      if (location.href !== lastHref) {
-        lastHref = location.href;
-        post({ cmd: 'spa_url_changed', url: lastHref });
-      }
-    };
-    for (const fn of ['pushState', 'replaceState']) {
-      const orig = history[fn];
-      if (typeof orig === 'function') {
-        history[fn] = function(...a) {
-          const r = orig.apply(this, a);
-          notifyUrl();
-          return r;
-        };
-      }
-    }
-    window.addEventListener('popstate', notifyUrl);
-    window.addEventListener('hashchange', notifyUrl);
-  }
-
   // 1. Standard browser + Qrk hotkeys
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
@@ -1627,6 +1605,7 @@ struct SavedSettings {
     https_only: bool,
     block_popups: bool,
     auto_sleep_mins: u32,
+    space_sleep_mins: u32,
     download_dir: String,
     download_connections: u32,
     bookmarks: Vec<Bookmark>,
@@ -1746,6 +1725,7 @@ impl Default for SavedSettings {
             https_only: true,
             block_popups: false,
             auto_sleep_mins: 15,
+            space_sleep_mins: 1,
             download_dir: default_downloads_dir().to_string_lossy().into_owned(),
             download_connections: 8,
             bookmarks: vec![
@@ -2014,6 +1994,7 @@ fn save_settings(app: &AppState) {
         https_only: app.https_only,
         block_popups: app.block_popups,
         auto_sleep_mins: app.auto_sleep_mins,
+        space_sleep_mins: app.space_sleep_mins,
         download_dir: app.download_dir.clone(),
         download_connections: app.download_connections,
         bookmarks: app.bookmarks.clone(),
@@ -2191,6 +2172,7 @@ enum IpcCmd {
     SetHttpsOnly { enabled: bool },
     SetBlockPopups { enabled: bool },
     SetAutoSleep { mins: u32 },
+    SetSpaceSleep { mins: u32 },
     SetDownloadDir { path: String },
     PickDownloadDir,
     SetDownloadConnections { conns: u32 },
@@ -2339,6 +2321,8 @@ enum UserEvent {
     WebStylesLoaded,
     AnimTick,
     AutoSleepCheck,
+    /// A workspace has been out of sight long enough to close its pages
+    SpaceSleepCheck,
     ReplenishWarm { seq: u64 },
     UpdateChanged,
     /// The throwaway views of "clear browsing data" have had time to finish
@@ -2407,6 +2391,7 @@ struct UiStateDto {
     https_only: bool,
     block_popups: bool,
     auto_sleep_mins: u32,
+    space_sleep_mins: u32,
     download_dir: String,
     download_connections: u32,
     is_bookmarked: bool,
@@ -2753,6 +2738,14 @@ fn take_woken(id: u64, seq: Option<u64>) -> bool {
     let n = w.len();
     w.retain(|e| !(e.0 == id && seq.is_none_or(|s| s == e.1)));
     w.len() != n
+}
+
+fn schedule_space_sleep(proxy: &EventLoopProxy<UserEvent>, mins: u32) {
+    let p = proxy.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(mins as u64 * 60));
+        let _ = p.send_event(UserEvent::SpaceSleepCheck);
+    });
 }
 
 /// The workspace being viewed is the one of the active tab.
@@ -3224,6 +3217,7 @@ struct AppState {
     https_only: bool,
     block_popups: bool,
     auto_sleep_mins: u32,
+    space_sleep_mins: u32,
     download_dir: String,
     download_connections: u32,
     bookmarks: Vec<Bookmark>,
@@ -4036,6 +4030,7 @@ fn build_tab_webview_raw(
     let proxy_dl_start = proxy.clone();
     #[cfg(target_os = "windows")]
     let proxy_audio = proxy.clone();
+    let proxy_source = proxy.clone();
     let proxy_load = proxy.clone();
     let proxy_dl_done = proxy;
 
@@ -4048,6 +4043,7 @@ fn build_tab_webview_raw(
     let slot_dl = slot.clone();
     #[cfg(target_os = "windows")]
     let slot_audio = slot.clone();
+    let slot_source = slot.clone();
 
     // Solid until the page has painted (then "painted" makes it see-through when translucency is on),
     // so a new or woken tab never shows the window behind it
@@ -4361,6 +4357,14 @@ fn build_tab_webview_raw(
         let tab_id = slot_audio.load(Ordering::Acquire);
         if tab_id != 0 {
             let _ = proxy_audio.send_event(UserEvent::AudioChanged { tab_id, playing });
+        }
+    });
+    // pushState and #fragment moves skip the navigation handler
+    #[cfg(target_os = "windows")]
+    platform::on_same_document_nav(&wv, move |url| {
+        let tab_id = slot_source.load(Ordering::Acquire);
+        if tab_id != 0 && (url.starts_with("http://") || url.starts_with("https://")) {
+            let _ = proxy_source.send_event(UserEvent::UrlChanged { tab_id, url });
         }
     });
     if (opts.zoom - 1.0).abs() > 0.001 {
@@ -5560,6 +5564,7 @@ fn push_ui_state(ui_webview: &WebView, app: &AppState) {
         https_only: app.https_only,
         block_popups: app.block_popups,
         auto_sleep_mins: app.auto_sleep_mins,
+        space_sleep_mins: app.space_sleep_mins,
         download_dir: app.download_dir.clone(),
         download_connections: app.download_connections,
         is_bookmarked,
@@ -5894,11 +5899,6 @@ fn main() {
 
     #[cfg(target_os = "windows")]
     setup_owned_overlay(&main_window, &ui_window, initial_dark, initial_shade);
-    let mut web_context = match data_dir() {
-        Some(d) => WebContext::new(Some(d.join("webview2"))),
-        None => WebContext::default(),
-    };
-
     let mut ctxs = Ctxs::new(data_dir());
     let mut cleaners: Vec<WebView> = Vec::new();
     let detected_browsers = importer::detect_browsers();
@@ -5979,6 +5979,7 @@ fn main() {
         https_only: saved.https_only,
         block_popups: saved.block_popups,
         auto_sleep_mins: saved.auto_sleep_mins,
+        space_sleep_mins: saved.space_sleep_mins,
         download_dir: saved.download_dir.clone(),
         download_connections: saved.download_connections,
         bookmarks: saved.bookmarks,
@@ -6122,6 +6123,12 @@ fn main() {
         app.next_id = app.next_id.max(m + 1);
     }
     app.sync_shared_prefs();
+    // The bar shares the profile of the space being opened: a second profile is a second browser process (~70 MB)
+    let ui_ws = cur_ws(&app);
+    let mut web_context = match ctxs.dir(ui_ws) {
+        Some(d) => WebContext::new(Some(d)),
+        None => WebContext::default(),
+    };
     // Created after the active tab: that page starts loading while the bar's webview is being built
     let ui_proxy = proxy.clone();
     let mut ui_wv_builder = WebViewBuilder::new_with_web_context(&mut web_context)
@@ -6204,7 +6211,19 @@ fn main() {
             let _ = proxy.send_event(UserEvent::Ipc(IpcCmd::NewTab { input: url }));
         }
     }
+    let mut seen_ws = cur_ws(&app);
+    let mut space_left: HashMap<u64, Instant> = HashMap::new();
     event_loop.run(move |event, elwt, control_flow| {
+        // One place for every way of leaving a workspace (switch, close, delete, move)
+        let now_ws = cur_ws(&app);
+        if now_ws != seen_ws {
+            space_left.insert(seen_ws, Instant::now());
+            space_left.remove(&now_ws);
+            seen_ws = now_ws;
+            if app.space_sleep_mins > 0 {
+                schedule_space_sleep(&proxy, app.space_sleep_mins);
+            }
+        }
         if let Some(t0) = LOOP_START.get() {
             LOOP_ACK.store(t0.elapsed().as_millis() as u64, Ordering::Relaxed);
         }
@@ -6442,6 +6461,55 @@ fn main() {
                                 slot,
                                 webview,
                             });
+                        }
+                    }
+                }
+                UserEvent::SpaceSleepCheck => {
+                    let limit = Duration::from_secs(app.space_sleep_mins as u64 * 60);
+                    let due: HashSet<u64> = space_left
+                        .iter()
+                        .filter(|(_, left)| app.space_sleep_mins > 0 && left.elapsed() >= limit)
+                        .map(|(&ws, _)| ws)
+                        .collect();
+                    if due.is_empty() {
+                    } else if !app.native_dl_map.is_empty() {
+                        // closing the page would cancel its download: try again later
+                        schedule_space_sleep(&proxy, app.space_sleep_mins);
+                    } else {
+                        let partner = app.split_partner();
+                        let keep: HashSet<u64> = app
+                            .tabs
+                            .iter()
+                            .filter(|t| {
+                                t.id == app.active_id
+                                    || Some(t.id) == partner
+                                    || t.pinned_tab
+                                    || t.audible
+                                    || app.rule_for(&t.url).never_sleep
+                            })
+                            .map(|t| t.id)
+                            .collect();
+                        let mut slept = HashSet::new();
+                        for tab in &mut app.tabs {
+                            if due.contains(&tab.ws) && !keep.contains(&tab.id) && tab.webview.take().is_some() {
+                                slept.insert(tab.id);
+                            }
+                        }
+                        // Spare and back/forward pages would keep that browser process alive
+                        ctxs.parked.retain(|p| !slept.contains(&p.tab));
+                        if ctxs.pre.as_ref().is_some_and(|p| due.contains(&p.warm.ws)) {
+                            ctxs.pre = None;
+                        }
+                        if ctxs.warm.as_ref().is_some_and(|w| due.contains(&w.ws)) {
+                            ctxs.warm = None;
+                            ctxs.schedule_replenish(&proxy, 450);
+                        }
+                        // a playing tab keeps its space due, so look again later
+                        if app.tabs.iter().any(|t| due.contains(&t.ws) && t.audible) {
+                            schedule_space_sleep(&proxy, app.space_sleep_mins);
+                        }
+                        if !slept.is_empty() {
+                            push_ui_state(&ui_webview, &app);
                         }
                     }
                 }
@@ -7061,14 +7129,6 @@ fn main() {
                                     std::thread::spawn(move || idx.upsert(&url, &title, &text));
                                 }
                             }
-                        }
-                    }
-                    ContentIpcCmd::SpaUrlChanged { url } => {
-                        // The page only reports its own pushState: a different origin would let it
-                        // pose as another site and receive that site's saved password
-                        let same_origin = app.tabs.iter().find(|t| t.id == tab_id).is_some_and(|t| passwords::same_origin(&url, &t.url));
-                        if same_origin && (url.starts_with("http://") || url.starts_with("https://")) {
-                            let _ = proxy.send_event(UserEvent::UrlChanged { tab_id, url });
                         }
                     }
                 },
@@ -7914,7 +7974,10 @@ fn main() {
                                 ctxs.warm = None;
                             }
                             ctxs.map.remove(&id);
-                            if let Some(d) = ctxs.dir(id) {
+                            if id == ui_ws {
+                                // the bar keeps this folder open: empty it instead of deleting it
+                                let _ = ui_webview.clear_all_browsing_data();
+                            } else if let Some(d) = ctxs.dir(id) {
                                 let _ = std::fs::remove_dir_all(d);
                             }
                             if !app.tabs.iter().any(|t| t.id == app.active_id) {
@@ -8067,6 +8130,11 @@ fn main() {
                     }
                     IpcCmd::SetAutoSleep { mins } => {
                         app.auto_sleep_mins = mins;
+                        save_settings(&app);
+                        push_ui_state(&ui_webview, &app);
+                    }
+                    IpcCmd::SetSpaceSleep { mins } => {
+                        app.space_sleep_mins = mins;
                         save_settings(&app);
                         push_ui_state(&ui_webview, &app);
                     }
@@ -8586,8 +8654,9 @@ fn main() {
                         // each space has its own profile: reach those with no page loaded through a blank view
                         #[cfg(target_os = "windows")]
                         {
-                            // ws 1 shares the bar's profile, already cleared above
-                            for ws in app.workspaces.iter().map(|w| w.id).filter(|&id| id != 1) {
+                            // the bar's profile is already cleared above; folder 1 may hold data with no space left
+                            let ids = app.workspaces.iter().map(|w| w.id).filter(|&id| id != 1).chain([1]);
+                            for ws in ids.filter(|&id| id != ui_ws) {
                                 if !ctxs.dir(ws).is_some_and(|d| d.exists()) {
                                     continue;
                                 }
@@ -8641,6 +8710,7 @@ fn main() {
                         app.https_only = def.https_only;
                         app.block_popups = def.block_popups;
                         app.auto_sleep_mins = def.auto_sleep_mins;
+                        app.space_sleep_mins = def.space_sleep_mins;
                         app.download_dir = def.download_dir;
                         app.download_connections = def.download_connections;
                         app.autoplay_block = def.autoplay_block;
@@ -9708,10 +9778,6 @@ mod tests {
             r#"{"cmd":"install_store_extension","input":"ddkjiahejlhfcafbddmgiahcphecmpfh"}"#
         )
         .is_err());
-        assert!(serde_json::from_str::<ContentIpcCmd>(
-            r#"{"cmd":"spa_url_changed","url":"https://www.youtube.com/watch?v=123"}"#
-        )
-        .is_ok());
         assert!(serde_json::from_str::<ContentIpcCmd>(
             r#"{"cmd":"preconnect","input":"https://www.xataka.com"}"#
         )
