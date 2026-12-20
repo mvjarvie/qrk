@@ -1,6 +1,6 @@
 [Setup]
 AppName=Qrk
-AppVersion=0.2.4
+AppVersion=0.2.5
 AppPublisher=Qrk
 DefaultDirName={autopf}\Qrk
 PrivilegesRequired=lowest
