@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/logo.png" width="96" alt="Qrk"></p>
+<p align="center"><img src="assets/logo.png?v=0.2.5" width="96" alt="Qrk"></p>
 
 # Qrk
 
