@@ -32,7 +32,7 @@ pub enum ContentIpcCmd {
     Maximize,
     RequestWebStyle { host: String },
     CopyCleanLink,
-    OpenBackground { url: String },
+    OpenBackground { url: String, key: String },
     PageText { text: String },
     PageLang { lang: String },
     Painted,

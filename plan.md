@@ -58,3 +58,14 @@ Cada bloque se prueba en la app (CDP) antes de pasar al siguiente.
 22. Arranque más rápido: crear la ventana del menú y webviews secundarios en segundo plano.
 23. Tests: CDP automatizado para barra, favoritos, contraseñas e iconos.
 24. Release: icono, instalador y auto-actualización.
+
+## Comandos de seguridad (Claude Code)
+
+Plugin oficial **Claude Security** (varios agentes; cada hallazgo se verifica). Pide confirmar tiempo y consumo antes de empezar.
+
+- Todo el repo, ligero (un solo investigador): `/claude-security scan the whole repository at low effort`
+- Solo una parte: `/claude-security scan src/adblock.rs and src/youtube_lite.rs at low effort`
+- Solo los cambios sin commit: `/claude-security scan my changes`
+- Más a fondo: cambiar `low` por `medium` o `high` (gasta mucho más).
+
+`/security-review` es otro comando, el básico: solo revisa los cambios respecto a GitHub. En este repo necesita antes `git remote set-head origin -a`.

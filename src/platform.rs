@@ -4,7 +4,8 @@ use std::sync::OnceLock;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    take_pwstr, CallDevToolsProtocolMethodCompletedHandler,
+    take_pwstr, BytesReceivedChangedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
+    DownloadStartingEventHandler, StateChangedEventHandler,
     GetNonDefaultPermissionSettingsCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
     SetPermissionStateCompletedHandler, SourceChangedEventHandler,
 };
@@ -30,6 +31,107 @@ pub fn on_audio_changed(wv: &WebView, f: impl Fn(bool) + 'static) {
     let mut token = 0i64;
     unsafe {
         let _ = w8.add_IsDocumentPlayingAudioChanged(&handler, &mut token);
+    }
+}
+
+thread_local! {
+    /// Downloads the engine itself is running, by URL, so the list can pause and cancel them
+    static NATIVE_DOWNLOADS: std::cell::RefCell<Vec<(String, ICoreWebView2DownloadOperation)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub enum DownloadAction {
+    Pause,
+    Resume,
+    Cancel,
+}
+
+/// False when the engine is not running a download for that URL.
+pub fn control_download(url: &str, action: DownloadAction) -> bool {
+    // cloned out first: the call can re-enter the handlers below
+    let op = NATIVE_DOWNLOADS.with(|d| d.borrow().iter().rev().find(|(u, _)| u == url).map(|(_, op)| op.clone()));
+    let Some(op) = op else { return false };
+    unsafe {
+        match action {
+            DownloadAction::Pause => op.Pause(),
+            DownloadAction::Resume => op.Resume(),
+            DownloadAction::Cancel => op.Cancel(),
+        }
+        .is_ok()
+    }
+}
+
+/// Calls f(url, received, total, bytes_per_second, failed) for the downloads the engine runs itself
+/// (wry only reports their start and end). Register after wry's own handler, which may cancel them.
+pub fn on_download_progress(wv: &WebView, f: impl Fn(String, u64, u64, u64, bool) + 'static) {
+    let Ok(w4) = wv.webview().cast::<ICoreWebView2_4>() else { return };
+    let f = std::rc::Rc::new(f);
+    let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut cancelled = BOOL(0);
+        let mut uri = PWSTR::null();
+        let op = unsafe {
+            args.Cancel(&mut cancelled)?;
+            let op = args.DownloadOperation()?;
+            op.Uri(&mut uri)?;
+            op
+        };
+        let url = take_pwstr(uri);
+        if cancelled.as_bool() {
+            return Ok(());
+        }
+        NATIVE_DOWNLOADS.with(|d| d.borrow_mut().push((url.clone(), op.clone())));
+        let report = {
+            let (f, url) = (f.clone(), url.clone());
+            move |op: &ICoreWebView2DownloadOperation, speed: u64, failed: bool| {
+                let (mut got, mut total) = (0i64, 0i64);
+                unsafe {
+                    let _ = op.BytesReceived(&mut got);
+                    let _ = op.TotalBytesToReceive(&mut total);
+                }
+                f(url.clone(), got.max(0) as u64, total.max(0) as u64, speed, failed);
+            }
+        };
+        let report = std::rc::Rc::new(report);
+        let mut last = (std::time::Instant::now(), 0i64);
+        let on_bytes = report.clone();
+        let bytes = BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
+            let Some(op) = op else { return Ok(()) };
+            let secs = last.0.elapsed().as_secs_f64();
+            let mut got = 0i64;
+            unsafe { op.BytesReceived(&mut got)? };
+            if secs >= 0.25 {
+                let speed = ((got - last.1).max(0) as f64 / secs) as u64;
+                last = (std::time::Instant::now(), got);
+                on_bytes(&op, speed, false);
+            }
+            Ok(())
+        }));
+        let state = StateChangedEventHandler::create(Box::new(move |op, _| {
+            let Some(op) = op else { return Ok(()) };
+            let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+            let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+            unsafe {
+                op.State(&mut state)?;
+                op.InterruptReason(&mut reason)?;
+            }
+            let paused = reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED;
+            if state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS || paused {
+                return Ok(());
+            }
+            NATIVE_DOWNLOADS.with(|d| d.borrow_mut().retain(|(u, _)| *u != url));
+            report(&op, 0, state != COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED);
+            Ok(())
+        }));
+        let mut token = 0i64;
+        unsafe {
+            op.add_BytesReceivedChanged(&bytes, &mut token)?;
+            op.add_StateChanged(&state, &mut token)?;
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        let _ = w4.add_DownloadStarting(&handler, &mut token);
     }
 }
 

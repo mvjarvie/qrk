@@ -237,12 +237,21 @@ static OVERLAY_HWND_GLOBAL: AtomicIsize = AtomicIsize::new(0);
 #[cfg(target_os = "windows")]
 static EXT_POPUP_HWND_GLOBAL: AtomicIsize = AtomicIsize::new(0);
 
+/// Known only to the script Qrk injects: what tells its real-click messages from a page's own.
+fn gesture_key() -> &'static str {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KEY.get_or_init(passwords::token)
+}
+
 const CONTENT_INIT_SCRIPT: &str = r#"
 (() => {
   if (window.__qrkInjected) return;
   window.__qrkInjected = true;
   // Iframes only get hotkeys, scrollbar styling and YouTube ad pruning; the rest is per-tab.
   const isTop = window.top === window;
+  // Saved before any page script runs, so a page cannot listen in on them
+  const rawSend = window.chrome && window.chrome.webview ? window.chrome.webview.postMessage.bind(window.chrome.webview) : (s) => window.ipc.postMessage(s);
+  const rawString = JSON.stringify;
   const onIdle = (fn, t = 450) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: t }) : setTimeout(fn, 16));
 
   const post = (msg) => {
@@ -692,7 +701,8 @@ const CONTENT_INIT_SCRIPT: &str = r#"
       if (!a || !/^https?:/i.test(a.href)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      post({ cmd: 'open_background', url: a.href });
+      // Only a real click gets here with the key; a page can neither fake isTrusted nor see the string
+      if (e.isTrusted) rawSend('{"cmd":"open_background","key":"__QRK_GESTURE__","url":' + rawString(a.href) + '}');
     };
     window.addEventListener('click', bgOpen, true);
     window.addEventListener('auxclick', bgOpen, true);
@@ -918,7 +928,7 @@ const CONTENT_INIT_SCRIPT: &str = r#"
   }
 
   // 10. Passwords: form detection, save prompt and account chooser.
-  // Rust decides from the tab URL; prompts live in a closed shadow root and answers carry Rust's token.
+  // Rust decides from the sending document's URL. Only the account chooser lives in the page; "save?" is a native window.
   if (isTop && location.protocol.startsWith('http')) {
     const attachShadow = Element.prototype.attachShadow;
     const mk = Document.prototype.createElement.bind(document);
@@ -984,11 +994,6 @@ const CONTENT_INIT_SCRIPT: &str = r#"
       document.documentElement.appendChild(card);
       cardTimer = setTimeout(closeCard, ttl);
     };
-    Object.defineProperty(window, '__qrkPwAsk', {
-      value: (token, update, user) => showCard(token,
-        (update ? '¿Actualizar la contraseña' : '¿Guardar la contraseña') + (user ? ' de ' + user : '') + ' en Qrk?',
-        [[update ? 'Actualizar' : 'Guardar', 'save', true], ['Nunca en este sitio', 'never'], ['Ahora no', 'dismiss']], 45000),
-    });
     Object.defineProperty(window, '__qrkPwChoose', {
       value: (token, users) => showCard(token, 'Iniciar sesión como…',
         users.map((u) => [u || '(sin usuario)', 'fill:' + u]).concat([['×', 'dismiss']]), 15000),
@@ -1633,14 +1638,11 @@ struct SavedSettings {
     hidden_icons: HashMap<String, Vec<String>>,
 }
 
-/// A save/choose prompt shown in a tab; answers must carry the same token.
+/// The account chooser shown in a tab; the answer must carry the same token.
 #[derive(Debug)]
 struct PwPrompt {
     token: String,
     tab_id: u64,
-    origin: String,
-    username: String,
-    password: String,
 }
 
 const PW_UNLOCK_SECS: u64 = 300;
@@ -2291,7 +2293,11 @@ enum UserEvent {
     Notice(String),
     /// Message from the bookmarks dropdown window, forwarded to the UI
     BarMenuMsg(serde_json::Value),
-    ContentIpc { tab_id: u64, cmd: ContentIpcCmd },
+    /// `src` is the URL of the document that sent it, as reported by the engine
+    ContentIpc { tab_id: u64, cmd: ContentIpcCmd, src: String },
+    /// A web page started a store install: nothing happens until the user says yes
+    ConfirmExtension(String),
+    PwCard { token: String, action: String },
     OpenLinkTab { url: String, private: bool, opener: Option<u64> },
     ExternalOpen(Option<String>),
     TabThumb { id: u64, data: String },
@@ -2308,6 +2314,7 @@ enum UserEvent {
     DownloadStarted { native_key: u64, name: String, path: String, url: String },
     DownloadCompleted { native_key: u64, url: String, path: Option<PathBuf>, ok: bool },
     AccelProgress { id: u64, name: Option<String>, downloaded: u64, total: u64, speed_bps: u64, connections: u32 },
+    NativeProgress { url: String, downloaded: u64, total: u64, speed_bps: u64, failed: bool },
     AccelDone { id: u64, ok: bool, error: Option<String> },
     PickedDownloadDir(String),
     PwUnlocked(bool),
@@ -2726,7 +2733,7 @@ fn adopt_prerender(ctxs: &mut Ctxs, tab_id: u64, url: &str, bounds: Rect, opts: 
             let _ = p.send_event(UserEvent::TitleChanged { tab_id, title });
         }
     });
-    let _ = proxy.send_event(UserEvent::ContentIpc { tab_id, cmd: ContentIpcCmd::Painted });
+    let _ = proxy.send_event(UserEvent::ContentIpc { tab_id, cmd: ContentIpcCmd::Painted, src: String::new() });
     ctxs.schedule_replenish(proxy, 600);
     Some(wv)
 }
@@ -4031,6 +4038,8 @@ fn build_tab_webview_raw(
     #[cfg(target_os = "windows")]
     let proxy_audio = proxy.clone();
     let proxy_source = proxy.clone();
+    #[cfg(target_os = "windows")]
+    let proxy_native = proxy.clone();
     let proxy_load = proxy.clone();
     let proxy_dl_done = proxy;
 
@@ -4069,7 +4078,7 @@ fn build_tab_webview_raw(
         opts.shade.as_str(),
         if opts.translucent { "true" } else { "false" },
         adblock::allow_js(),
-        CONTENT_INIT_SCRIPT
+        CONTENT_INIT_SCRIPT.replace("__QRK_GESTURE__", gesture_key())
     );
 
     let is_private = opts.private;
@@ -4102,7 +4111,8 @@ fn build_tab_webview_raw(
                 return;
             }
             if let Ok(cmd) = serde_json::from_str::<ContentIpcCmd>(req.body()) {
-                let _ = proxy_ipc.send_event(UserEvent::ContentIpc { tab_id, cmd });
+                let src = req.uri().to_string();
+                let _ = proxy_ipc.send_event(UserEvent::ContentIpc { tab_id, cmd, src });
             }
         })
         .with_document_title_changed_handler(move |title| {
@@ -4115,7 +4125,7 @@ fn build_tab_webview_raw(
             // Going back to the Inicio entry under a prerendered page lands on a bare about:blank
             let tab_id = slot_load.load(Ordering::Acquire);
             if tab_id != 0 && url == "about:blank" && matches!(event, wry::PageLoadEvent::Finished) {
-                let _ = proxy_load.send_event(UserEvent::ContentIpc { tab_id, cmd: ContentIpcCmd::StartShown });
+                let _ = proxy_load.send_event(UserEvent::ContentIpc { tab_id, cmd: ContentIpcCmd::StartShown, src: url });
             }
         })
         .with_navigation_handler(move |next_url| {
@@ -4263,11 +4273,7 @@ fn build_tab_webview_raw(
             if let Some(store_target) =
                 extensions::detect_extension_download(&dl_url, &file_name, &page_url)
             {
-                let _ = proxy_dl_start.send_event(UserEvent::Ipc(
-                    IpcCmd::InstallStoreExtension {
-                        input: store_target,
-                    },
-                ));
+                let _ = proxy_dl_start.send_event(UserEvent::ConfirmExtension(store_target));
                 return false;
             }
             if dl_url.to_ascii_lowercase().contains("permanently-removed.invalid") {
@@ -4359,6 +4365,10 @@ fn build_tab_webview_raw(
             let _ = proxy_audio.send_event(UserEvent::AudioChanged { tab_id, playing });
         }
     });
+    #[cfg(target_os = "windows")]
+    platform::on_download_progress(&wv, move |url, downloaded, total, speed_bps, failed| {
+        let _ = proxy_native.send_event(UserEvent::NativeProgress { url, downloaded, total, speed_bps, failed });
+    });
     // pushState and #fragment moves skip the navigation handler
     #[cfg(target_os = "windows")]
     platform::on_same_document_nav(&wv, move |url| {
@@ -4423,6 +4433,7 @@ fn create_tab_webview_vis(
             let _ = proxy.send_event(UserEvent::ContentIpc {
                 tab_id,
                 cmd: ContentIpcCmd::Painted,
+                src: String::new(),
             });
         } else {
             // Hide pre-rendered start page DOM so only the solid bg shows until the target URL commits
@@ -5364,6 +5375,104 @@ fn open_ext_popup(
     })
 }
 
+/// "Save password?" card. Its own window, so no web page can draw over its answers or press them.
+struct PwCard {
+    token: String,
+    origin: String,
+    username: String,
+    password: String,
+    // WebView drops before Window, as in ExtPopup
+    _webview: WebView,
+    window: Window,
+}
+
+const PW_CARD_HTML: &str = r#"<!doctype html><meta charset="utf-8"><style>
+body{margin:0;padding:12px;background:#1c1c1e;color:rgba(255,255,255,.92);font:13px/1.35 system-ui,sans-serif;user-select:none;overflow:hidden}
+.t{margin-bottom:4px;word-break:break-all}.s{margin-bottom:10px;opacity:.55;word-break:break-all}.b{display:flex;flex-wrap:wrap;gap:6px}
+button{all:unset;cursor:pointer;padding:5px 10px;border-radius:7px;background:rgba(255,255,255,.08)}
+button:hover{background:rgba(255,255,255,.16)}button:focus-visible{outline:2px solid #fff}button.p{background:rgba(255,255,255,.9);color:rgba(0,0,0,.9)}
+</style><div class="t" id="t"></div><div class="s" id="s"></div><div class="b"><button class="p" id="save">Guardar</button><button id="never">Nunca en este sitio</button><button id="dismiss">Ahora no</button></div>
+<script>const [update, user, origin] = window.__CARD;
+t.textContent = (update ? '¿Actualizar la contraseña' : '¿Guardar la contraseña') + (user ? ' de ' + user : '') + ' en Qrk?';
+s.textContent = origin;
+if (update) save.textContent = 'Actualizar';
+for (const b of document.querySelectorAll('button')) b.onclick = () => window.ipc.postMessage(b.id);</script>"#;
+
+#[allow(clippy::too_many_arguments)]
+fn open_pw_card(
+    elwt: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    main_window: &Window,
+    web_context: &mut WebContext,
+    proxy: &EventLoopProxy<UserEvent>,
+    update: bool,
+    token: String,
+    origin: String,
+    username: String,
+    password: String,
+) -> Option<PwCard> {
+    let scale = main_window.scale_factor();
+    let pos = main_window.inner_position().ok()?;
+    let size = main_window.inner_size();
+    let (w, h) = (340.0_f64, 124.0_f64);
+
+    let mut wb = WindowBuilder::new()
+        .with_title("Qrk")
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_visible(false)
+        .with_focused(false)
+        .with_inner_size(LogicalSize::new(w, h));
+    #[cfg(target_os = "windows")]
+    {
+        wb = wb.with_skip_taskbar(true);
+    }
+    let win = wb.build(elwt).ok()?;
+    win.set_outer_position(tao::dpi::PhysicalPosition::new(
+        pos.x + size.width as i32 - ((w + 12.0) * scale).round() as i32,
+        pos.y + (56.0 * scale).round() as i32,
+    ));
+    #[cfg(target_os = "windows")]
+    {
+        use tao::platform::windows::WindowExtWindows;
+        use windows_sys::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_HWNDPARENT};
+        let hwnd = win.hwnd() as windows_sys::Win32::Foundation::HWND;
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, main_window.hwnd() as isize);
+            let corner: i32 = DWMWCP_ROUND as i32;
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE as u32, &corner as *const _ as *const _, 4);
+        }
+    }
+
+    let data = serde_json::to_string(&(update, &username, &origin)).ok()?;
+    let p = proxy.clone();
+    let t = token.clone();
+    let mut builder = WebViewBuilder::new_with_web_context(web_context)
+        .with_background_color((28, 28, 30, 255))
+        .with_focused(false)
+        .with_initialization_script(&format!("window.__CARD = {data};"))
+        .with_html(PW_CARD_HTML)
+        .with_ipc_handler(move |req| {
+            let _ = p.send_event(UserEvent::PwCard { token: t.clone(), action: req.body().clone() });
+        });
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.with_browser_extensions_enabled(true).with_additional_browser_args(browser_args());
+    }
+    let wv = builder.build(&win).ok()?;
+    win.set_visible(true);
+
+    let p = proxy.clone();
+    let t = token.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(45));
+        let _ = p.send_event(UserEvent::PwCard { token: t, action: "dismiss".into() });
+    });
+    Some(PwCard { token, origin, username, password, _webview: wv, window: win })
+}
+
 fn extract_download_auth(app: &AppState, tab_id: Option<u64>, url: &str) -> downloader::DownloadAuth {
     let tab = tab_id
         .and_then(|id| app.tabs.iter().find(|t| t.id == id))
@@ -5642,6 +5751,11 @@ fn push_ui_state(ui_webview: &WebView, app: &AppState) {
 
 const SINGLE_INSTANCE_ADDR: &str = "127.0.0.1:47921";
 
+/// Loopback is reachable by any program and by web pages: only who can read the profile may give orders.
+fn instance_key_path() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("instance.key"))
+}
+
 fn parse_cli_urls() -> Vec<String> {
     let mut out = Vec::new();
     for arg in std::env::args().skip(1) {
@@ -5674,10 +5788,20 @@ fn try_forward_to_running_instance(urls: &[String]) -> Option<std::net::TcpListe
     use std::net::{SocketAddr, TcpListener, TcpStream};
 
     match TcpListener::bind(SINGLE_INSTANCE_ADDR) {
-        Ok(listener) => Some(listener),
+        Ok(listener) => {
+            if let Some(p) = instance_key_path() {
+                if let Some(dir) = p.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(p, passwords::token());
+            }
+            Some(listener)
+        }
         Err(_) => {
             if let Ok(addr) = SINGLE_INSTANCE_ADDR.parse::<SocketAddr>() {
                 if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) {
+                    let key = instance_key_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+                    let _ = writeln!(stream, "QRK_AUTH\t{key}");
                     if urls.is_empty() {
                         let _ = writeln!(stream, "QRK_FOCUS");
                     } else {
@@ -5781,8 +5905,13 @@ fn main() {
         std::thread::spawn(move || {
             use std::io::{BufRead, BufReader};
             for stream in listener.incoming().flatten() {
-                let reader = BufReader::new(stream);
-                for line in reader.lines().map_while(Result::ok) {
+                let mut lines = BufReader::new(stream).lines().map_while(Result::ok);
+                // The key must be the very first line, so an HTTP request can never carry an order
+                let key = instance_key_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+                if key.is_empty() || lines.next().and_then(|l| l.strip_prefix("QRK_AUTH\t").map(|k| k == key)) != Some(true) {
+                    continue;
+                }
+                for line in lines {
                     if let Some(url) = line.strip_prefix("QRK_OPEN\t") {
                         let _ = proxy_ext.send_event(UserEvent::ExternalOpen(Some(url.to_string())));
                     } else if line == "QRK_FOCUS" {
@@ -6188,6 +6317,7 @@ fn main() {
     let main_id = main_window.id();
     let ui_id = ui_window.id();
     let mut ext_popup: Option<ExtPopup> = None;
+    let mut pw_card: Option<PwCard> = None;
     let mut bar_menu = BarMenuWindow::default();
     {
         // Safety net: never stay hidden if the UI page fails to report
@@ -6255,6 +6385,10 @@ fn main() {
                             close_ext_popup(&mut ext_popup);
                         }
                         _ => {}
+                    }
+                } else if Some(window_id) == pw_card.as_ref().map(|c| c.window.id()) {
+                    if let WindowEvent::CloseRequested = win_event {
+                        pw_card = None;
                     }
                 } else if window_id == main_id {
                     match win_event {
@@ -6365,6 +6499,45 @@ fn main() {
                 }
                 UserEvent::BarMenuMsg(msg) => {
                     let _ = ui_webview.evaluate_script(&format!("window.__qrkBmMenu && window.__qrkBmMenu({msg});"));
+                }
+                UserEvent::ConfirmExtension(id) => {
+                    static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !ASKING.swap(true, Ordering::SeqCst) {
+                        let p = proxy.clone();
+                        let dialog = rfd::MessageDialog::new()
+                            .set_parent(&main_window)
+                            .set_level(rfd::MessageLevel::Warning)
+                            .set_title("Instalar extensión")
+                            .set_description(format!("Una página quiere instalar en Qrk esta extensión de Chrome Web Store:\n\n{id}\n\nPodrá actuar según los permisos que declare, incluido leer tus páginas. ¿Instalarla?"))
+                            .set_buttons(rfd::MessageButtons::YesNo);
+                        std::thread::spawn(move || {
+                            if dialog.show() == rfd::MessageDialogResult::Yes {
+                                let _ = p.send_event(UserEvent::Ipc(IpcCmd::InstallStoreExtension { input: id }));
+                            }
+                            ASKING.store(false, Ordering::SeqCst);
+                        });
+                    }
+                }
+                UserEvent::PwCard { token, action } => {
+                    if pw_card.as_ref().is_some_and(|c| c.token == token) {
+                        let c = pw_card.take().unwrap();
+                        if action == "save" {
+                            passwords::upsert(&mut app.passwords, vec![passwords::Credential {
+                                origin: c.origin,
+                                username: c.username,
+                                password: c.password,
+                                last_used: unix_now(),
+                            }]);
+                            save_passwords(&mut app);
+                        } else if action == "never" {
+                            let site = features::site_of(&c.origin);
+                            if !app.pw_never.contains(&site) {
+                                app.pw_never.push(site);
+                                save_settings(&app);
+                            }
+                        }
+                        push_ui_state(&ui_webview, &app);
+                    }
                 }
                 UserEvent::CloseExtPopup => {
                     close_ext_popup(&mut ext_popup);
@@ -6814,7 +6987,7 @@ fn main() {
                         push_ui_state(&ui_webview, &app);
                     }
                 }
-                UserEvent::ContentIpc { tab_id, cmd } => match cmd {
+                UserEvent::ContentIpc { tab_id, cmd, src } => match cmd {
                     ContentIpcCmd::Translate { seq, texts } => {
                         if app.translate_ok {
                             let from = app.tabs.iter().find(|t| t.id == tab_id).map(|t| tr_code(&t.page_lang)).unwrap_or_default();
@@ -6948,16 +7121,16 @@ fn main() {
                         }
                     }
                     ContentIpcCmd::LoginForm => {
-                        // Rust decides by the tab's own URL; the page only says "there is a form"
+                        // Rust decides by the sending document's URL (tab.url already holds where it is going)
                         if let Some(tab) = app.tabs.iter().find(|t| t.id == tab_id) {
                             let mut matches: Vec<&passwords::Credential> = app
                                 .passwords
                                 .iter()
-                                .filter(|c| passwords::origin_matches(&c.origin, &tab.url))
+                                .filter(|c| passwords::origin_matches(&c.origin, &src))
                                 .collect();
                             matches.sort_by(|a, b| b.last_used.cmp(&a.last_used));
                             if let (Some(wv), Some(c)) = (tab.webview.as_ref(), matches.first()) {
-                                let _ = wv.evaluate_script(&passwords::fill_script(&c.username, &c.password, false));
+                                let _ = wv.evaluate_script(&passwords::fill_script(&c.username, &c.password, false, &src));
                                 if matches.len() > 1 {
                                     let token = passwords::token();
                                     let users: Vec<&str> = matches.iter().map(|c| c.username.as_str()).collect();
@@ -6965,20 +7138,20 @@ fn main() {
                                     let _ = wv.evaluate_script(&format!(
                                         "window.__qrkPwChoose && window.__qrkPwChoose(...{args});"
                                     ));
-                                    app.pw_prompt = Some(PwPrompt { token, tab_id, origin: String::new(), username: String::new(), password: String::new() });
+                                    app.pw_prompt = Some(PwPrompt { token, tab_id });
                                 }
                             }
                         }
                     }
                     ContentIpcCmd::LoginSubmit { username, password } => {
                         let tab = app.tabs.iter().find(|t| t.id == tab_id);
-                        let origin = tab.filter(|t| !t.private).and_then(|t| passwords::origin_of(&t.url));
-                        if let (Some(tab), Some(origin)) = (tab, origin) {
-                            let site = features::site_of(&tab.url);
+                        let origin = tab.filter(|t| !t.private).and_then(|_| passwords::origin_of(&src));
+                        if let (Some(_), Some(origin)) = (tab, origin) {
+                            let site = features::site_of(&src);
                             let same_site: Vec<&passwords::Credential> = app
                                 .passwords
                                 .iter()
-                                .filter(|c| passwords::origin_matches(&c.origin, &tab.url))
+                                .filter(|c| passwords::origin_matches(&c.origin, &src))
                                 .collect();
                             // Empty username (2-step logins): treat as the only account of the site
                             let existing = same_site.iter().find(|c| c.username == username).or_else(|| {
@@ -6993,48 +7166,25 @@ fn main() {
                                 let update = existing.is_some();
                                 let username = existing.map(|c| c.username.clone()).unwrap_or(username);
                                 let token = passwords::token();
-                                let args = serde_json::to_string(&(&token, update, &username)).unwrap_or_default();
-                                if let Some(wv) = tab.webview.as_ref() {
-                                    let _ = wv.evaluate_script(&format!(
-                                        "window.__qrkPwAsk && window.__qrkPwAsk(...{args});"
-                                    ));
-                                }
-                                app.pw_prompt = Some(PwPrompt { token, tab_id, origin, username, password });
+                                pw_card = open_pw_card(elwt, &main_window, &mut web_context, &proxy, update, token, origin, username, password);
                             }
                         }
                     }
                     ContentIpcCmd::PwAnswer { token, action } => {
                         let valid = app.pw_prompt.as_ref().is_some_and(|p| p.token == token && p.tab_id == tab_id);
-                        if valid {
-                            let p = app.pw_prompt.take().unwrap();
-                            if action == "save" && !p.origin.is_empty() {
-                                passwords::upsert(&mut app.passwords, vec![passwords::Credential {
-                                    origin: p.origin,
-                                    username: p.username,
-                                    password: p.password,
-                                    last_used: unix_now(),
-                                }]);
+                        if let Some(user) = action.strip_prefix("fill:").filter(|_| valid) {
+                            app.pw_prompt = None;
+                            if let Some(c) = app
+                                .passwords
+                                .iter_mut()
+                                .find(|c| c.username == user && passwords::origin_matches(&c.origin, &src))
+                            {
+                                c.last_used = unix_now();
+                                let js = passwords::fill_script(&c.username, &c.password, true, &src);
+                                if let Some(wv) = app.tabs.iter().find(|t| t.id == tab_id).and_then(|t| t.webview.as_ref()) {
+                                    let _ = wv.evaluate_script(&js);
+                                }
                                 save_passwords(&mut app);
-                            } else if action == "never" && !p.origin.is_empty() {
-                                let site = features::site_of(&p.origin);
-                                if !app.pw_never.contains(&site) {
-                                    app.pw_never.push(site);
-                                    save_settings(&app);
-                                }
-                            } else if let Some(user) = action.strip_prefix("fill:") {
-                                let url = app.tabs.iter().find(|t| t.id == tab_id).map(|t| t.url.clone()).unwrap_or_default();
-                                if let Some(c) = app
-                                    .passwords
-                                    .iter_mut()
-                                    .find(|c| c.username == user && passwords::origin_matches(&c.origin, &url))
-                                {
-                                    c.last_used = unix_now();
-                                    let js = passwords::fill_script(&c.username, &c.password, true);
-                                    if let Some(wv) = app.tabs.iter().find(|t| t.id == tab_id).and_then(|t| t.webview.as_ref()) {
-                                        let _ = wv.evaluate_script(&js);
-                                    }
-                                    save_passwords(&mut app);
-                                }
                             }
                             push_ui_state(&ui_webview, &app);
                         }
@@ -7042,8 +7192,8 @@ fn main() {
                     ContentIpcCmd::CopyCleanLink => {
                         let _ = proxy.send_event(UserEvent::Ipc(IpcCmd::CopyCleanLink));
                     }
-                    ContentIpcCmd::OpenBackground { url } => {
-                        if url.starts_with("http://") || url.starts_with("https://") {
+                    ContentIpcCmd::OpenBackground { url, key } => {
+                        if key == gesture_key() && (url.starts_with("http://") || url.starts_with("https://")) {
                             let url = features::clean_url(&url);
                             let private = app
                                 .tabs
@@ -7121,7 +7271,7 @@ fn main() {
                     }
                     ContentIpcCmd::PageText { text } => {
                         let text: String = text.chars().take(20_000).collect();
-                        if let Some(tab) = app.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        if let Some(tab) = app.tabs.iter_mut().find(|t| t.id == tab_id && same_target(&t.url, &src)) {
                             tab.page_text = text.to_lowercase();
                             if !tab.private && tab.url.starts_with("http") {
                                 if let Some(idx) = app.page_index.clone() {
@@ -7184,6 +7334,9 @@ fn main() {
                     } else {
                         app.downloads.iter_mut().find(|d| d.url == url)
                     };
+                    if !ok && found.as_ref().is_some_and(|i| i.status == "paused") {
+                        return;
+                    }
                     let mut completed_id = None;
                     if let Some(item) = found {
                         completed_id = Some(item.id);
@@ -7237,6 +7390,20 @@ fn main() {
                         item.connections = connections;
                     }
                     push_downloads_fast(&ui_webview, &app.downloads);
+                }
+                UserEvent::NativeProgress { url, downloaded, total, speed_bps, failed } => {
+                    if let Some(item) = app.downloads.iter_mut().find(|d| d.url == url && !d.is_torrent) {
+                        item.downloaded = downloaded;
+                        item.total = total;
+                        item.speed_bps = if item.status == "paused" { 0 } else { speed_bps };
+                        if failed {
+                            item.status = "failed".into();
+                            save_downloads(&app.downloads);
+                            push_ui_state(&ui_webview, &app);
+                        } else {
+                            push_downloads_fast(&ui_webview, &app.downloads);
+                        }
+                    }
                 }
                 UserEvent::AccelDone { id, ok, error } => {
                     if let Some(item) = app.downloads.iter_mut().find(|d| d.id == id) {
@@ -7336,9 +7503,7 @@ fn main() {
                     if let Some(store_target) =
                         extensions::detect_extension_download(&clean_url, "", &page_url)
                     {
-                        let _ = proxy.send_event(UserEvent::Ipc(IpcCmd::InstallStoreExtension {
-                            input: store_target,
-                        }));
+                        let _ = proxy.send_event(UserEvent::ConfirmExtension(store_target));
                         return;
                     }
                     let dir = if app.download_dir.trim().is_empty() {
@@ -8178,6 +8343,8 @@ fn main() {
                                     torrent::pause_torrent(id);
                                 } else {
                                     downloader::pause_http(id);
+                                    #[cfg(target_os = "windows")]
+                                    platform::control_download(&item.url, platform::DownloadAction::Pause);
                                 }
                                 item.status = "paused".into();
                                 item.speed_bps = 0;
@@ -8193,7 +8360,11 @@ fn main() {
                                 let resumed = if item.is_torrent {
                                     torrent::resume_torrent(id)
                                 } else {
-                                    downloader::resume_http(id)
+                                    #[cfg(target_os = "windows")]
+                                    let native = platform::control_download(&item.url, platform::DownloadAction::Resume);
+                                    #[cfg(not(target_os = "windows"))]
+                                    let native = false;
+                                    native || downloader::resume_http(id)
                                 };
                                 item.status = "downloading".into();
                                 if !resumed && !item.url.is_empty() {
@@ -8252,6 +8423,8 @@ fn main() {
                                 torrent::cancel_torrent(id);
                             } else {
                                 downloader::cancel_http(id);
+                                #[cfg(target_os = "windows")]
+                                platform::control_download(&item.url, platform::DownloadAction::Cancel);
                             }
                         }
                         app.downloads.retain(|d| d.id != id);

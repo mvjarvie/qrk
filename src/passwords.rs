@@ -149,7 +149,8 @@ pub fn import_chromium(profile: &Path) -> Result<Vec<Credential>, String> {
 }
 
 const FILL_JS: &str = r#"(() => {
-  const [U, P, F] = __ARGS__;
+  const [U, P, F, O] = __ARGS__;
+  if (location.origin !== O) return;
   const vis = (el) => el.getClientRects().length > 0 && !el.disabled && !el.readOnly;
   const pws = [...document.querySelectorAll('input[type=password]')].filter(vis);
   const pw = pws[0];
@@ -170,8 +171,10 @@ const FILL_JS: &str = r#"(() => {
 })();"#;
 
 /// Script that fills the first visible login form (force: overwrite typed values). Values go in as one JSON array (no injection).
-pub fn fill_script(username: &str, password: &str, force: bool) -> String {
-    let args = serde_json::to_string(&(username, password, force)).unwrap_or_else(|_| "[]".into());
+/// `page_url` is the document the credential was chosen for; the script does nothing anywhere else.
+pub fn fill_script(username: &str, password: &str, force: bool, page_url: &str) -> String {
+    let origin = page_url.split('/').take(3).collect::<Vec<_>>().join("/");
+    let args = serde_json::to_string(&(username, password, force, origin)).unwrap_or_else(|_| "[]".into());
     FILL_JS.replace("__ARGS__", &args)
 }
 
@@ -242,8 +245,9 @@ mod tests {
 
     #[test]
     fn fill_script_escapes_values() {
-        let s = fill_script("a\"]; alert(1); //", "__ARGS__</script>", false);
-        assert!(s.contains(r#"const [U, P, F] = ["a\"]; alert(1); //","#));
+        let s = fill_script("a\"]; alert(1); //", "__ARGS__</script>", false, "https://a.com/login?x=1");
+        assert!(s.contains(r#","https://a.com"];"#));
+        assert!(s.contains(r#"const [U, P, F, O] = ["a\"]; alert(1); //","#));
         assert_eq!(s.matches("__ARGS__").count(), 1);
     }
 

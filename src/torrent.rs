@@ -329,6 +329,11 @@ pub fn start_torrent<F, D>(
             });
 
             if stats.finished {
+                let _ = handle.with_metadata(|m| {
+                    for f in &m.file_infos {
+                        crate::downloader::mark_from_internet(&output_dir.join(&f.relative_filename));
+                    }
+                });
                 if let Ok(mut map) = eng.active.lock() {
                     map.remove(&id);
                 }

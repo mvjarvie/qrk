@@ -671,18 +671,8 @@ pub fn detect_extension_download(dl_url: &str, file_name: &str, page_url: &str) 
         || lower.contains("googleusercontent.com/crx/blobs/");
 
     if is_crx_file {
-        if let Some(id) = parse_chrome_store_id(dl_url).or_else(|| {
-            if on_webstore {
-                parse_chrome_store_id(page_url)
-            } else {
-                None
-            }
-        }) {
-            return Some(id);
-        }
-        if lower.starts_with("http://") || lower.starts_with("https://") {
-            return Some(dl_url.to_string());
-        }
+        // A .crx from anywhere else is just a file: only the store's own id ever auto-installs
+        return parse_chrome_store_id(dl_url).or_else(|| on_webstore.then(|| parse_chrome_store_id(page_url)).flatten());
     }
 
     if on_webstore && lower.contains("permanently-removed.invalid") {
@@ -1140,6 +1130,11 @@ mod tests {
             )
             .as_deref(),
             Some("ddkjiahejlhfcafbddmgiahcphecmpfh")
+        );
+        // A .crx that is not from the store is an ordinary download, never an install
+        assert_eq!(
+            detect_extension_download("https://evil.example/x.crx", "x.crx", "https://evil.example/"),
+            None
         );
         // CDN .crx filename with 32-char ID
         assert_eq!(

@@ -401,6 +401,7 @@ where
 
     let final_bytes = downloaded.load(Ordering::Relaxed);
     let final_total = total_atomic.load(Ordering::Relaxed).max(final_bytes);
+    mark_from_internet(&target_path);
     on_progress(DownloadProgress {
         id,
         downloaded: final_bytes,
@@ -409,6 +410,20 @@ where
         connections: conns,
     });
     Ok(())
+}
+
+/// "This came from the internet": what makes Windows ask before running it. Best effort (NTFS only).
+pub fn mark_from_internet(path: &Path) {
+    #[cfg(target_os = "windows")]
+    {
+        let mut ads = path.as_os_str().to_owned();
+        ads.push(":Zone.Identifier");
+        if path.is_file() {
+            let _ = std::fs::write(ads, "[ZoneTransfer]\r\nZoneId=3\r\n");
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = path;
 }
 
 pub fn unique_target_path(dir: &Path, filename: &str) -> PathBuf {
@@ -430,4 +445,18 @@ pub fn unique_target_path(dir: &Path, filename: &str) -> PathBuf {
         }
     }
     base
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod motw_tests {
+    #[test]
+    fn downloaded_files_are_marked_as_from_the_internet() {
+        let p = std::env::temp_dir().join(format!("qrk_motw_{}.bin", std::process::id()));
+        std::fs::write(&p, b"x").unwrap();
+        super::mark_from_internet(&p);
+        let mut ads = p.as_os_str().to_owned();
+        ads.push(":Zone.Identifier");
+        assert!(std::fs::read_to_string(ads).unwrap().contains("ZoneId=3"));
+        let _ = std::fs::remove_file(p);
+    }
 }

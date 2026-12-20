@@ -1713,7 +1713,7 @@
             ? (d.error ? `Error: ${escapeHtml(d.error)}` : 'Error en descarga')
             : (d.is_torrent && !d.total
               ? `Buscando metadatos...${meta}`
-              : `${pct}% (${fmtBytes(d.downloaded)}${d.total ? ' / ' + fmtBytes(d.total) : ''})${speed}${meta}`)));
+              : `${d.total ? pct + '% (' + fmtBytes(d.downloaded) + ' / ' + fmtBytes(d.total) + ')' : fmtBytes(d.downloaded)}${speed}${meta}`)));
       const row = document.createElement('div');
       row.className = 'list-row';
       row.dataset.dlRowId = String(d.id);
@@ -4328,7 +4328,7 @@ function applyTint() {
         ? `Pausada · ${pct}% (${fmtBytes(d.downloaded)}${d.total ? ' / ' + fmtBytes(d.total) : ''})`
         : (d.is_torrent && !d.total
           ? `Buscando metadatos...${meta}`
-          : `${pct}% (${fmtBytes(d.downloaded)}${d.total ? ' / ' + fmtBytes(d.total) : ''})${speed}${meta}`);
+          : `${d.total ? pct + '% (' + fmtBytes(d.downloaded) + ' / ' + fmtBytes(d.total) + ')' : fmtBytes(d.downloaded)}${speed}${meta}`);
       const strongEl = row.querySelector('.list-meta > strong');
       if (strongEl && strongEl.textContent !== d.name) strongEl.textContent = d.name;
       const smallEl = row.querySelector('.list-meta > small');
